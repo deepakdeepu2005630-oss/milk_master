@@ -1,0 +1,28 @@
+name: Build MilkMaster APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.27.4'
+          channel: stable
+      - run: |
+          chmod +x setup_milk_master.sh
+          ./setup_milk_master.sh
+          cd milk_master
+          flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: milk-master-apk
+          path: milk_master/build/app/outputs/flutter-apk/app-release.apk
