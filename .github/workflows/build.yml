@@ -21,9 +21,8 @@ jobs:
           chmod +x setup_milk_master.sh
           ./setup_milk_master.sh
           cd milk_master
-          flutter build apk --release
+          flutter build apk --release --verbose
       - uses: actions/upload-artifact@v4
         with:
           name: milk-master-apk
           path: milk_master/build/app/outputs/flutter-apk/app-release.apk
---stacktrace 
