@@ -26,3 +26,4 @@ jobs:
         with:
           name: milk-master-apk
           path: milk_master/build/app/outputs/flutter-apk/app-release.apk
+--stacktrace 
