@@ -10,9 +10,9 @@ cd "$APP_NAME"
 echo "=== Writing pubspec.yaml ==="
 cat << 'EOF' > pubspec.yaml
 name: milk_master
-description: Milk Master v1.2 - Dairy delivery, shifts, pause confirm, cow moo proximity alert, OpenStreetMap, and direct WhatsApp UPI QR billing.
+description: Milk Master v1.3 - Dairy delivery, shifts, pause confirm, cow moo proximity alert, OpenStreetMap, and direct WhatsApp UPI QR billing.
 publish_to: 'none'
-version: 1.2.0+3
+version: 1.3.0+4
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -2981,6 +2981,8 @@ class _RouteTabState extends State<RouteTab> {
   LatLng _center = const LatLng(17.1489, 78.6470);
   LatLng? _currentGps;
   Customer? _selectedCustomer;
+  Customer? _pinningCustomer;
+  bool _satelliteMode = true;
 
   String get _todayKey => DateFormat('yyyy-MM-dd').format(DateTime.now());
 
@@ -3131,6 +3133,70 @@ class _RouteTabState extends State<RouteTab> {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
+  Future<void> _saveManualPin(Customer customer, LatLng point) async {
+    await DatabaseHelper.instance.updateCustomer(
+      customer.copyWith(latitude: point.latitude, longitude: point.longitude),
+    );
+    if (mounted) {
+      setState(() {
+        _pinningCustomer = null;
+        _selectedCustomer = customer.copyWith(latitude: point.latitude, longitude: point.longitude);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Manually pinned ${customer.name} (${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)})',
+          ),
+        ),
+      );
+    }
+    await _loadRoute();
+  }
+
+  Future<void> _showPinOptionsSheet(Customer customer) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(
+                'Pin Location for ${customer.name}',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.touch_app, color: Colors.green),
+              title: const Text('Tap on Map Manually'),
+              subtitle: const Text('Drop a pin anywhere on the map without moving out'),
+              onTap: () => Navigator.of(ctx).pop('manual'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.my_location, color: Colors.blue),
+              title: const Text('Use My Current GPS'),
+              subtitle: const Text('Save your live location right now'),
+              onTap: () => Navigator.of(ctx).pop('gps'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == 'manual') {
+      setState(() => _pinningCustomer = customer);
+      if (customer.latitude != null && customer.longitude != null) {
+        _mapController.move(LatLng(customer.latitude!, customer.longitude!), 16);
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Tap anywhere on the map to pin ${customer.name}')),
+        );
+      }
+    } else if (choice == 'gps') {
+      await _pinCurrentLocation(customer);
+    }
+  }
+
   Future<void> _pinCurrentLocation(Customer customer) async {
     try {
       var perm = await Geolocator.checkPermission();
@@ -3266,6 +3332,11 @@ class _RouteTabState extends State<RouteTab> {
       appBar: AppBar(
         title: const Text('Fastest Route (OSM)'),
         actions: [
+          IconButton(
+            tooltip: _satelliteMode ? 'Switch to Street Map' : 'Switch to Satellite Map',
+            icon: Icon(_satelliteMode ? Icons.layers : Icons.satellite_alt),
+            onPressed: () => setState(() => _satelliteMode = !_satelliteMode),
+          ),
           IconButton(tooltip: 'Recalculate from GPS', icon: const Icon(Icons.my_location), onPressed: _loadRoute),
           IconButton(
             tooltip: 'Settings',
@@ -3353,16 +3424,65 @@ class _RouteTabState extends State<RouteTab> {
               ],
             ),
           ),
+          if (_pinningCustomer != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              color: Colors.green.shade700,
+              child: Row(
+                children: [
+                  const Icon(Icons.touch_app, color: Colors.white, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Tap anywhere on the map to pin ${_pinningCustomer!.name}',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _pinningCustomer = null),
+                    child: const Text('Cancel', style: TextStyle(color: Colors.white)),
+                  ),
+                ],
+              ),
+            ),
           SizedBox(
-            height: 230,
+            height: _pinningCustomer != null ? 300 : 230,
             child: FlutterMap(
               mapController: _mapController,
-              options: MapOptions(initialCenter: _center, initialZoom: 13.5),
+              options: MapOptions(
+                initialCenter: _center,
+                initialZoom: 13.5,
+                onTap: (tapPos, latLng) {
+                  if (_pinningCustomer != null) {
+                    _saveManualPin(_pinningCustomer!, latLng);
+                  }
+                },
+                onLongPress: (tapPos, latLng) {
+                  if (_pinningCustomer != null) {
+                    _saveManualPin(_pinningCustomer!, latLng);
+                  } else if (_selectedCustomer != null) {
+                    _saveManualPin(_selectedCustomer!, latLng);
+                  }
+                },
+              ),
               children: [
-                TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.milkmaster.milk_master',
-                ),
+                if (_satelliteMode) ...[
+                  TileLayer(
+                    urlTemplate:
+                        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+                    userAgentPackageName: 'com.milkmaster.milk_master',
+                  ),
+                  TileLayer(
+                    urlTemplate:
+                        'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+                    userAgentPackageName: 'com.milkmaster.milk_master',
+                  ),
+                ] else
+                  TileLayer(
+                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName: 'com.milkmaster.milk_master',
+                  ),
                 if (polylinePoints.length >= 2)
                   PolylineLayer(
                     polylines: [
@@ -3448,7 +3568,7 @@ class _RouteTabState extends State<RouteTab> {
                           subtitle: Text(
                             isPinned
                                 ? (c.address.isNotEmpty ? c.address : 'Pinned stop #$stopNum')
-                                : 'Unpinned — tap pin icon at their house',
+                                : 'Unpinned — tap pin icon to drop pin on map',
                           ),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -3456,7 +3576,7 @@ class _RouteTabState extends State<RouteTab> {
                               IconButton(
                                 tooltip: 'Save Current GPS',
                                 icon: Icon(Icons.add_location_alt, color: isPinned ? Colors.green : Colors.grey),
-                                onPressed: () => _pinCurrentLocation(c),
+                                onPressed: () => _showPinOptionsSheet(c),
                               ),
                               IconButton(
                                 tooltip: 'Open stop in Google Maps',
