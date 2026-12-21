@@ -21,8 +21,9 @@ jobs:
           chmod +x setup_milk_master.sh
           ./setup_milk_master.sh
           cd milk_master
-          sed -i "1i import 'dart:async';" lib/db/database_helper.dart
-          sed -i "s/Future _createDB/Future<void> _createDB/g" lib/db/database_helper.dart
+          sed -i "s/import 'package:sqflite\/sqflite.dart';/import 'package:sqflite\/sqflite.dart';\nimport 'dart:async';/g" lib/db/database_helper.dart
+          rm -rf build
+          flutter pub get
           flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
