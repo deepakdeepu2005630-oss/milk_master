@@ -10,9 +10,9 @@ cd "$APP_NAME"
 echo "=== Writing pubspec.yaml ==="
 cat << 'EOF' > pubspec.yaml
 name: milk_master
-description: Milk Master - Dairy delivery, 10PM lock, route map, and UPI QR billing app.
+description: Milk Master v1.1 - Dairy delivery, shifts, pause confirm, cow moo proximity alert, OpenStreetMap, and direct WhatsApp UPI QR billing.
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -29,7 +29,8 @@ dependencies:
   qr_flutter: ^4.1.0
   share_plus: ^10.1.2
   url_launcher: ^6.3.1
-  google_maps_flutter: ^2.9.0
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
   geolocator: ^13.0.1
   flutter_local_notifications: ^17.2.3
   timezone: ^0.9.4
@@ -47,14 +48,212 @@ echo "=== Creating directory structure ==="
 mkdir -p lib/core/db
 mkdir -p lib/core/models
 mkdir -p lib/core/services
+mkdir -p lib/core/theme
 mkdir -p lib/features/deliveries
 mkdir -p lib/features/billing
 mkdir -p lib/features/route
 mkdir -p lib/features/lock
 mkdir -p lib/features/settings
+mkdir -p lib/features/earnings
+mkdir -p android/app/src/main/res/xml
+mkdir -p android/app/src/main/res/raw
+
+echo "=== Generating res/raw/cow_moo.wav ==="
+python3 - << 'PYEOF'
+import math
+import struct
+import wave
+
+sample_rate = 22050
+duration = 1.6
+n_samples = int(sample_rate * duration)
+
+with wave.open("android/app/src/main/res/raw/cow_moo.wav", "w") as wav_file:
+    wav_file.setnchannels(1)
+    wav_file.setsampwidth(2)
+    wav_file.setframerate(sample_rate)
+    frames = bytearray()
+    for i in range(n_samples):
+        t = i / sample_rate
+        # Pitch contour rising slightly then dropping like a warm cow moo
+        if t < 0.25:
+            freq = 115.0 + 35.0 * (t / 0.25)
+        elif t < 0.9:
+            freq = 150.0 - 15.0 * ((t - 0.25) / 0.65)
+        else:
+            freq = 135.0 - 40.0 * ((t - 0.9) / 0.7)
+        # Vibrato
+        freq += 3.5 * math.sin(2.0 * math.pi * 5.0 * t)
+        # Smooth envelope
+        if t < 0.12:
+            env = t / 0.12
+        elif t > 1.2:
+            env = max(0.0, (duration - t) / (duration - 1.2))
+        else:
+            env = 1.0
+        # Harmonic blend for a realistic nasal moo tone
+        phase = 2.0 * math.pi * freq * t
+        sample = (
+            0.55 * math.sin(phase)
+            + 0.28 * math.sin(2.0 * phase)
+            + 0.14 * math.sin(3.0 * phase)
+            + 0.08 * math.sin(4.0 * phase)
+        )
+        val = int(max(-1.0, min(1.0, sample * env * 0.8)) * 32767)
+        frames.extend(struct.pack("<h", val))
+    wav_file.writeframes(bytes(frames))
+print("Generated android/app/src/main/res/raw/cow_moo.wav")
+PYEOF
+
+echo "=== Writing lib/core/theme/app_theme.dart ==="
+cat << 'EOF' > lib/core/theme/app_theme.dart
+import 'package:flutter/material.dart';
+
+class AppTheme {
+  AppTheme._();
+
+  // Green-tinted Light Theme
+  static ThemeData light() {
+    const seed = Color(0xFF2E7D32);
+    const bg = Color(0xFFECF6EC);
+    const cardBg = Color(0xFFF6FCF6);
+    const primary = Color(0xFF1B5E20);
+
+    final scheme = ColorScheme.fromSeed(
+      seedColor: seed,
+      brightness: Brightness.light,
+      primary: primary,
+      surface: cardBg,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.light,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: bg,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Color(0xFFDEF0DF),
+        foregroundColor: Color(0xFF103814),
+        elevation: 0,
+        centerTitle: false,
+      ),
+      cardTheme: CardTheme(
+        color: cardBg,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFFC8E6C9)),
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: const Color(0xFFE0F2E1),
+        indicatorColor: const Color(0xFFA5D6A7),
+        labelTextStyle: WidgetStateProperty.all(
+          const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFFA5D6A7)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFFA5D6A7)),
+        ),
+      ),
+    );
+  }
+
+  // Pitch-Black AMOLED Dark Theme
+  static ThemeData darkAmoled() {
+    const black = Color(0xFF000000);
+    const surface = Color(0xFF090E09);
+    const greenAccent = Color(0xFF66BB6A);
+
+    final scheme = ColorScheme.fromSeed(
+      seedColor: const Color(0xFF2E7D32),
+      brightness: Brightness.dark,
+      primary: greenAccent,
+      surface: surface,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: black,
+      canvasColor: black,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: black,
+        foregroundColor: Color(0xFFE8F5E9),
+        elevation: 0,
+        centerTitle: false,
+      ),
+      cardTheme: CardTheme(
+        color: surface,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFF1F3D22)),
+        ),
+      ),
+      dialogBackgroundColor: const Color(0xFF0B110B),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: Color(0xFF050805),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: black,
+        indicatorColor: const Color(0xFF1B5E20),
+        labelTextStyle: WidgetStateProperty.all(
+          const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFF0C120C),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFF244727)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFF244727)),
+        ),
+      ),
+    );
+  }
+}
+EOF
 
 echo "=== Writing lib/core/models/dairy_models.dart ==="
 cat << 'EOF' > lib/core/models/dairy_models.dart
+class MilkQuantityOption {
+  final String label;
+  final double liters;
+  const MilkQuantityOption(this.label, this.liters);
+}
+
+const List<MilkQuantityOption> kStandardQuantities = [
+  MilkQuantityOption('250 ml', 0.25),
+  MilkQuantityOption('500 ml', 0.5),
+  MilkQuantityOption('750 ml', 0.75),
+  MilkQuantityOption('1 L', 1.0),
+];
+
+String formatMilkQty(double liters) {
+  if (liters < 1.0 && liters > 0) {
+    final ml = (liters * 1000).round();
+    return '$ml ml';
+  }
+  final formatted = liters == liters.roundToDouble()
+      ? liters.toStringAsFixed(0)
+      : liters.toStringAsFixed(2).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
+  return '$formatted L';
+}
+
 class Customer {
   final int? id;
   final String name;
@@ -63,6 +262,9 @@ class Customer {
   final double defaultLiters;
   final double ratePerLiter;
   final String milkType;
+  final String shift; // 'morning', 'evening', 'both'
+  final bool isPaused;
+  final String? resumeDate; // YYYY-MM-DD (asks confirmation before resuming)
   final double? latitude;
   final double? longitude;
   final double openingBalance;
@@ -72,13 +274,21 @@ class Customer {
     required this.name,
     required this.phone,
     required this.address,
-    this.defaultLiters = 1.0,
+    this.defaultLiters = 0.5,
     this.ratePerLiter = 70.0,
     this.milkType = 'Buffalo',
+    this.shift = 'morning',
+    this.isPaused = false,
+    this.resumeDate,
     this.latitude,
     this.longitude,
     this.openingBalance = 0.0,
   });
+
+  bool matchesShift(String activeShift) {
+    if (shift == 'both') return true;
+    return shift == activeShift;
+  }
 
   Customer copyWith({
     int? id,
@@ -88,6 +298,10 @@ class Customer {
     double? defaultLiters,
     double? ratePerLiter,
     String? milkType,
+    String? shift,
+    bool? isPaused,
+    String? resumeDate,
+    bool clearResumeDate = false,
     double? latitude,
     double? longitude,
     double? openingBalance,
@@ -100,6 +314,9 @@ class Customer {
       defaultLiters: defaultLiters ?? this.defaultLiters,
       ratePerLiter: ratePerLiter ?? this.ratePerLiter,
       milkType: milkType ?? this.milkType,
+      shift: shift ?? this.shift,
+      isPaused: isPaused ?? this.isPaused,
+      resumeDate: clearResumeDate ? null : (resumeDate ?? this.resumeDate),
       latitude: latitude ?? this.latitude,
       longitude: longitude ?? this.longitude,
       openingBalance: openingBalance ?? this.openingBalance,
@@ -115,6 +332,9 @@ class Customer {
       'default_liters': defaultLiters,
       'rate_per_liter': ratePerLiter,
       'milk_type': milkType,
+      'shift': shift,
+      'is_paused': isPaused ? 1 : 0,
+      'resume_date': resumeDate,
       'latitude': latitude,
       'longitude': longitude,
       'opening_balance': openingBalance,
@@ -127,9 +347,12 @@ class Customer {
       name: map['name'] as String,
       phone: map['phone'] as String? ?? '',
       address: map['address'] as String? ?? '',
-      defaultLiters: (map['default_liters'] as num?)?.toDouble() ?? 1.0,
+      defaultLiters: (map['default_liters'] as num?)?.toDouble() ?? 0.5,
       ratePerLiter: (map['rate_per_liter'] as num?)?.toDouble() ?? 70.0,
       milkType: map['milk_type'] as String? ?? 'Buffalo',
+      shift: map['shift'] as String? ?? 'morning',
+      isPaused: (map['is_paused'] as int? ?? 0) == 1,
+      resumeDate: map['resume_date'] as String?,
       latitude: (map['latitude'] as num?)?.toDouble(),
       longitude: (map['longitude'] as num?)?.toDouble(),
       openingBalance: (map['opening_balance'] as num?)?.toDouble() ?? 0.0,
@@ -141,17 +364,21 @@ class DeliveryEntry {
   final int? id;
   final int customerId;
   final String date; // YYYY-MM-DD
+  final String shift; // 'morning' or 'evening'
   final double liters;
   final double ratePerLiter;
   final bool delivered;
+  final String note; // '', 'Extra', 'Skipped', 'Cash Paid'
 
   const DeliveryEntry({
     this.id,
     required this.customerId,
     required this.date,
+    this.shift = 'morning',
     required this.liters,
     required this.ratePerLiter,
     this.delivered = true,
+    this.note = '',
   });
 
   double get amount => delivered ? liters * ratePerLiter : 0.0;
@@ -161,9 +388,11 @@ class DeliveryEntry {
       'id': id,
       'customer_id': customerId,
       'date': date,
+      'shift': shift,
       'liters': liters,
       'rate_per_liter': ratePerLiter,
       'delivered': delivered ? 1 : 0,
+      'note': note,
     };
   }
 
@@ -172,9 +401,11 @@ class DeliveryEntry {
       id: map['id'] as int?,
       customerId: map['customer_id'] as int,
       date: map['date'] as String,
+      shift: map['shift'] as String? ?? 'morning',
       liters: (map['liters'] as num?)?.toDouble() ?? 0.0,
       ratePerLiter: (map['rate_per_liter'] as num?)?.toDouble() ?? 70.0,
       delivered: (map['delivered'] as int? ?? 1) == 1,
+      note: map['note'] as String? ?? '',
     );
   }
 }
@@ -221,6 +452,9 @@ class PaymentEntry {
 
 class CustomerBillSummary {
   final Customer customer;
+  final List<DeliveryEntry> deliveries;
+  final List<PaymentEntry> payments;
+  final int daysDelivered;
   final double totalLiters;
   final double deliveryTotal;
   final double totalPaid;
@@ -228,6 +462,9 @@ class CustomerBillSummary {
 
   const CustomerBillSummary({
     required this.customer,
+    required this.deliveries,
+    required this.payments,
+    required this.daysDelivered,
     required this.totalLiters,
     required this.deliveryTotal,
     required this.totalPaid,
@@ -263,7 +500,7 @@ class DatabaseHelper {
     final path = await getDatabaseFilePath();
     return openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE customers (
@@ -271,9 +508,12 @@ class DatabaseHelper {
             name TEXT NOT NULL,
             phone TEXT,
             address TEXT,
-            default_liters REAL NOT NULL DEFAULT 1.0,
+            default_liters REAL NOT NULL DEFAULT 0.5,
             rate_per_liter REAL NOT NULL DEFAULT 70.0,
             milk_type TEXT NOT NULL DEFAULT 'Buffalo',
+            shift TEXT NOT NULL DEFAULT 'morning',
+            is_paused INTEGER NOT NULL DEFAULT 0,
+            resume_date TEXT,
             latitude REAL,
             longitude REAL,
             opening_balance REAL NOT NULL DEFAULT 0.0
@@ -285,10 +525,12 @@ class DatabaseHelper {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             customer_id INTEGER NOT NULL,
             date TEXT NOT NULL,
+            shift TEXT NOT NULL DEFAULT 'morning',
             liters REAL NOT NULL,
             rate_per_liter REAL NOT NULL,
             delivered INTEGER NOT NULL DEFAULT 1,
-            UNIQUE(customer_id, date),
+            note TEXT NOT NULL DEFAULT '',
+            UNIQUE(customer_id, date, shift),
             FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE CASCADE
           )
         ''');
@@ -314,6 +556,25 @@ class DatabaseHelper {
           )
         ''');
       },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          try {
+            await db.execute("ALTER TABLE customers ADD COLUMN shift TEXT NOT NULL DEFAULT 'morning'");
+          } catch (_) {}
+          try {
+            await db.execute("ALTER TABLE customers ADD COLUMN is_paused INTEGER NOT NULL DEFAULT 0");
+          } catch (_) {}
+          try {
+            await db.execute("ALTER TABLE customers ADD COLUMN resume_date TEXT");
+          } catch (_) {}
+          try {
+            await db.execute("ALTER TABLE deliveries ADD COLUMN shift TEXT NOT NULL DEFAULT 'morning'");
+          } catch (_) {}
+          try {
+            await db.execute("ALTER TABLE deliveries ADD COLUMN note TEXT NOT NULL DEFAULT ''");
+          } catch (_) {}
+        }
+      },
     );
   }
 
@@ -321,6 +582,13 @@ class DatabaseHelper {
     final db = await database;
     final rows = await db.query('customers', orderBy: 'name ASC');
     return rows.map((e) => Customer.fromMap(e)).toList();
+  }
+
+  Future<Customer?> getCustomerById(int id) async {
+    final db = await database;
+    final rows = await db.query('customers', where: 'id = ?', whereArgs: [id]);
+    if (rows.isEmpty) return null;
+    return Customer.fromMap(rows.first);
   }
 
   Future<int> insertCustomer(Customer customer) async {
@@ -345,13 +613,11 @@ class DatabaseHelper {
     return db.delete('customers', where: 'id = ?', whereArgs: [id]);
   }
 
-  Future<Map<int, DeliveryEntry>> getDeliveriesForDate(String date) async {
+  Future<Map<int, DeliveryEntry>> getDeliveriesForDate(String date, {String? shift}) async {
     final db = await database;
-    final rows = await db.query(
-      'deliveries',
-      where: 'date = ?',
-      whereArgs: [date],
-    );
+    final rows = shift != null
+        ? await db.query('deliveries', where: 'date = ? AND shift = ?', whereArgs: [date, shift])
+        : await db.query('deliveries', where: 'date = ?', whereArgs: [date]);
     final result = <int, DeliveryEntry>{};
     for (final row in rows) {
       final entry = DeliveryEntry.fromMap(row);
@@ -384,32 +650,37 @@ class DatabaseHelper {
         'deliveries',
         where: 'customer_id = ? AND date LIKE ? AND delivered = 1',
         whereArgs: [customer.id, '$yearMonth%'],
+        orderBy: 'date ASC, shift ASC',
       );
 
+      final deliveries = delRows.map((r) => DeliveryEntry.fromMap(r)).toList();
       double totalLiters = 0.0;
       double deliveryTotal = 0.0;
-      for (final row in delRows) {
-        final liters = (row['liters'] as num?)?.toDouble() ?? 0.0;
-        final rate = (row['rate_per_liter'] as num?)?.toDouble() ?? customer.ratePerLiter;
-        totalLiters += liters;
-        deliveryTotal += liters * rate;
+      for (final d in deliveries) {
+        totalLiters += d.liters;
+        deliveryTotal += d.liters * d.ratePerLiter;
       }
 
       final payRows = await db.query(
         'payments',
         where: 'customer_id = ? AND date LIKE ?',
         whereArgs: [customer.id, '$yearMonth%'],
+        orderBy: 'date ASC',
       );
 
+      final payments = payRows.map((r) => PaymentEntry.fromMap(r)).toList();
       double totalPaid = 0.0;
-      for (final row in payRows) {
-        totalPaid += (row['amount'] as num?)?.toDouble() ?? 0.0;
+      for (final p in payments) {
+        totalPaid += p.amount;
       }
 
       final netDue = (customer.openingBalance + deliveryTotal - totalPaid);
       summaries.add(
         CustomerBillSummary(
           customer: customer,
+          deliveries: deliveries,
+          payments: payments,
+          daysDelivered: deliveries.length,
           totalLiters: totalLiters,
           deliveryTotal: deliveryTotal,
           totalPaid: totalPaid,
@@ -423,11 +694,7 @@ class DatabaseHelper {
 
   Future<bool> isDayLocked(String date) async {
     final db = await database;
-    final rows = await db.query(
-      'daily_locks',
-      where: 'date = ?',
-      whereArgs: [date],
-    );
+    final rows = await db.query('daily_locks', where: 'date = ?', whereArgs: [date]);
     return rows.isNotEmpty;
   }
 
@@ -453,11 +720,63 @@ class DatabaseHelper {
     final db = await database;
     await db.delete('daily_locks', where: 'date = ?', whereArgs: [date]);
   }
+
+  Future<Map<String, dynamic>> getMonthlyEarnings(String yearMonth) async {
+    final db = await database;
+    final summaries = await getMonthlyBillSummaries(yearMonth);
+    double totalBilled = 0.0;
+    double totalPending = 0.0;
+    double totalLiters = 0.0;
+    for (final s in summaries) {
+      totalBilled += s.deliveryTotal;
+      totalPending += s.netDue;
+      totalLiters += s.totalLiters;
+    }
+
+    final payRows = await db.query(
+      'payments',
+      where: 'date LIKE ?',
+      whereArgs: ['$yearMonth%'],
+      orderBy: 'date DESC, id DESC',
+    );
+    double cashCollected = 0.0;
+    double upiCollected = 0.0;
+    for (final row in payRows) {
+      final amt = (row['amount'] as num?)?.toDouble() ?? 0.0;
+      final mode = (row['mode'] as String? ?? 'UPI').toUpperCase();
+      if (mode == 'CASH') {
+        cashCollected += amt;
+      } else {
+        upiCollected += amt;
+      }
+    }
+
+    final customerMap = {for (final s in summaries) s.customer.id: s.customer.name};
+    final recentPayments = payRows.map((row) {
+      return {
+        'customerName': customerMap[row['customer_id']] ?? 'Customer',
+        'date': row['date'] as String? ?? '',
+        'amount': (row['amount'] as num?)?.toDouble() ?? 0.0,
+        'mode': row['mode'] as String? ?? 'UPI',
+      };
+    }).toList();
+
+    return {
+      'totalBilled': totalBilled,
+      'totalPending': totalPending,
+      'totalLiters': totalLiters,
+      'cashCollected': cashCollected,
+      'upiCollected': upiCollected,
+      'totalCollected': cashCollected + upiCollected,
+      'recentPayments': recentPayments,
+    };
+  }
 }
 EOF
 
 echo "=== Writing lib/core/services/settings_service.dart ==="
 cat << 'EOF' > lib/core/services/settings_service.dart
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class SettingsService {
@@ -467,6 +786,65 @@ class SettingsService {
   static const _upiIdKey = 'upi_id';
   static const _dairyNameKey = 'dairy_name';
   static const _defaultRateKey = 'default_rate';
+  static const _darkModeKey = 'dark_mode_amoled';
+  static const _reminderEnabledKey = 'daily_reminder_enabled';
+  static const _eveningShiftKey = 'evening_shift_enabled';
+  static const _morningCutoffHourKey = 'morning_cutoff_hour';
+  static const _eveningStartHourKey = 'evening_start_hour';
+  static const _cowMooAlertKey = 'cow_moo_alert_enabled';
+  static const _lastNotifNoteKey = 'last_notification_note';
+  static const _lastNotifNoteTimeKey = 'last_notification_note_time';
+
+  final ValueNotifier<bool> isDarkMode = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> eveningShiftEnabled = ValueNotifier<bool>(false);
+
+  Future<void> loadAll() async {
+    final prefs = await SharedPreferences.getInstance();
+    isDarkMode.value = prefs.getBool(_darkModeKey) ?? false;
+    eveningShiftEnabled.value = prefs.getBool(_eveningShiftKey) ?? false;
+  }
+
+  Future<void> setDarkMode(bool value) async {
+    isDarkMode.value = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_darkModeKey, value);
+  }
+
+  Future<void> setEveningShiftEnabled(bool value) async {
+    eveningShiftEnabled.value = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_eveningShiftKey, value);
+  }
+
+  Future<int> getMorningCutoffHour() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_morningCutoffHourKey) ?? 9; // 9:00 AM default
+  }
+
+  Future<void> setMorningCutoffHour(int hour) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_morningCutoffHourKey, hour);
+  }
+
+  Future<int> getEveningStartHour() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_eveningStartHourKey) ?? 18; // 6:00 PM default
+  }
+
+  Future<void> setEveningStartHour(int hour) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_eveningStartHourKey, hour);
+  }
+
+  Future<bool> isCowMooAlertEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_cowMooAlertKey) ?? true;
+  }
+
+  Future<void> setCowMooAlertEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_cowMooAlertKey, value);
+  }
 
   Future<String> getUpiId() async {
     final prefs = await SharedPreferences.getInstance();
@@ -497,21 +875,48 @@ class SettingsService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_defaultRateKey, rate);
   }
+
+  Future<bool> isReminderEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_reminderEnabledKey) ?? false;
+  }
+
+  Future<void> setReminderEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_reminderEnabledKey, enabled);
+  }
+
+  Future<void> saveNotificationNote(String note) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_lastNotifNoteKey, note.trim());
+    await prefs.setString(_lastNotifNoteTimeKey, DateTime.now().toIso8601String());
+  }
+
+  Future<Map<String, String>> getLastNotificationNote() async {
+    final prefs = await SharedPreferences.getInstance();
+    return {
+      'note': prefs.getString(_lastNotifNoteKey) ?? '',
+      'time': prefs.getString(_lastNotifNoteTimeKey) ?? '',
+    };
+  }
 }
 EOF
 
 echo "=== Writing lib/core/services/dairy_engine.dart ==="
 cat << 'EOF' > lib/core/services/dairy_engine.dart
 import 'dart:io';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../db/database_helper.dart';
+import '../models/dairy_models.dart';
 
 class DairyEngine {
   DairyEngine._();
 
-  /// Builds a standard NPCI UPI payment URI for QR generation and UPI apps.
-  /// Example: if amount is 700, generates am=700.00 so scanning auto-fills ₹700.
+  static const MethodChannel _whatsappChannel = MethodChannel('com.milkmaster/whatsapp');
+
   static String buildUpiUri({
     required String upiId,
     required String payeeName,
@@ -533,41 +938,48 @@ class DairyEngine {
     return 'upi://pay?$query';
   }
 
-  static String buildBillMessage({
+  /// Clean bill breakdown with NO UPI ID text and NO clickable payment link.
+  static String buildBillBreakdownMessage({
     required String dairyName,
-    required String customerName,
+    required CustomerBillSummary summary,
     required String monthLabel,
-    required double totalLiters,
-    required double amountDue,
-    required String upiId,
+    required double billAmount,
+    bool includeDateWise = true,
   }) {
-    final upiLink = upiId.trim().isNotEmpty
-        ? buildUpiUri(
-            upiId: upiId,
-            payeeName: dairyName,
-            amount: amountDue,
-            note: 'Milk Bill $monthLabel - $customerName',
-          )
-        : '';
-
     final buffer = StringBuffer()
       ..writeln('*$dairyName - Milk Bill*')
-      ..writeln('Customer: $customerName')
+      ..writeln('Customer: ${summary.customer.name}')
       ..writeln('Period: $monthLabel')
-      ..writeln('Total Milk: ${totalLiters.toStringAsFixed(1)} L')
-      ..writeln('*Amount Due: Rs. ${amountDue.toStringAsFixed(2)}*');
+      ..writeln('--------------------')
+      ..writeln('Entries: ${summary.daysDelivered}')
+      ..writeln('Total Milk: ${formatMilkQty(summary.totalLiters)}')
+      ..writeln('Milk Total: Rs. ${summary.deliveryTotal.toStringAsFixed(2)}');
 
-    if (upiId.trim().isNotEmpty) {
-      buffer
-        ..writeln('')
-        ..writeln('UPI ID: ${upiId.trim()}')
-        ..writeln('Scan the attached QR code or tap to pay:')
-        ..writeln(upiLink);
+    if (summary.customer.openingBalance > 0) {
+      buffer.writeln('Previous Due: Rs. ${summary.customer.openingBalance.toStringAsFixed(2)}');
+    }
+    if (summary.totalPaid > 0) {
+      buffer.writeln('Paid: -Rs. ${summary.totalPaid.toStringAsFixed(2)}');
     }
 
     buffer
-      ..writeln('')
-      ..writeln('Thank you!');
+      ..writeln('*Net Payable: Rs. ${billAmount.toStringAsFixed(2)}*')
+      ..writeln('--------------------');
+
+    if (includeDateWise && summary.deliveries.isNotEmpty) {
+      buffer.writeln('*Daily Breakdown:*');
+      for (final d in summary.deliveries) {
+        final parsed = DateTime.tryParse(d.date);
+        final dayLabel = parsed != null ? DateFormat('dd MMM').format(parsed) : d.date;
+        final shiftTag = d.shift == 'evening' ? ' (PM)' : ' (AM)';
+        final amt = (d.liters * d.ratePerLiter).toStringAsFixed(0);
+        final tagSuffix = d.note.isNotEmpty ? ' [${d.note}]' : '';
+        buffer.writeln('• $dayLabel$shiftTag: ${formatMilkQty(d.liters)} × Rs.${d.ratePerLiter.toStringAsFixed(0)} = Rs.$amt$tagSuffix');
+      }
+      buffer.writeln('--------------------');
+    }
+
+    buffer.writeln('Please scan the attached QR code to pay. Thank you!');
     return buffer.toString();
   }
 
@@ -579,6 +991,32 @@ class DairyEngine {
     return digits;
   }
 
+  static Future<bool> sendQrDirectlyToWhatsApp({
+    required File qrImageFile,
+    required String message,
+    required String phone,
+  }) async {
+    final normalizedPhone = normalizePhoneForWhatsApp(phone);
+    try {
+      final sent = await _whatsappChannel.invokeMethod<bool>(
+        'sendImageToWhatsApp',
+        {
+          'path': qrImageFile.path,
+          'caption': message,
+          'phone': normalizedPhone,
+        },
+      );
+      if (sent == true) return true;
+    } catch (_) {}
+
+    await Share.shareXFiles(
+      [XFile(qrImageFile.path)],
+      text: message,
+      subject: 'Milk Bill',
+    );
+    return false;
+  }
+
   static Future<bool> openWhatsAppTextBill({
     required String phone,
     required String message,
@@ -588,17 +1026,6 @@ class DairyEngine {
         ? Uri.parse('https://wa.me/$normalized?text=${Uri.encodeComponent(message)}')
         : Uri.parse('https://wa.me/?text=${Uri.encodeComponent(message)}');
     return launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
-
-  static Future<void> shareQrBillImage({
-    required File qrImageFile,
-    required String message,
-  }) async {
-    await Share.shareXFiles(
-      [XFile(qrImageFile.path)],
-      text: message,
-      subject: 'Milk Bill Payment QR',
-    );
   }
 
   static Future<void> backupDatabase() async {
@@ -618,8 +1045,58 @@ EOF
 echo "=== Writing lib/core/services/notification_service.dart ==="
 cat << 'EOF' > lib/core/services/notification_service.dart
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:intl/intl.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
+import '../db/database_helper.dart';
+import '../models/dairy_models.dart';
+import 'settings_service.dart';
+
+const String kActionEnterDetails = 'action_enter_details';
+const String kActionOpenApp = 'action_open_app';
+const String kActionRemind10Min = 'action_remind_10_min';
+const String kActionMarkDeliveredPrefix = 'mark_delivered:';
+
+@pragma('vm:entry-point')
+Future<void> notificationTapBackground(NotificationResponse response) async {
+  await _handleNotificationAction(response);
+}
+
+Future<void> _handleNotificationAction(NotificationResponse response) async {
+  final actionId = response.actionId ?? '';
+  if (actionId == kActionRemind10Min) {
+    await NotificationService.instance.scheduleSnooze10Min();
+    return;
+  }
+  if (actionId.startsWith(kActionMarkDeliveredPrefix)) {
+    final parts = actionId.substring(kActionMarkDeliveredPrefix.length).split(':');
+    if (parts.length == 2) {
+      final customerId = int.tryParse(parts[0]);
+      final shift = parts[1];
+      if (customerId != null) {
+        final customer = await DatabaseHelper.instance.getCustomerById(customerId);
+        if (customer != null) {
+          final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+          await DatabaseHelper.instance.upsertDelivery(
+            DeliveryEntry(
+              customerId: customerId,
+              date: today,
+              shift: shift,
+              liters: customer.defaultLiters,
+              ratePerLiter: customer.ratePerLiter,
+              delivered: true,
+            ),
+          );
+        }
+      }
+    }
+    return;
+  }
+  final input = response.input?.trim() ?? '';
+  if (input.isNotEmpty) {
+    await SettingsService.instance.saveNotificationNote(input);
+  }
+}
 
 class NotificationService {
   NotificationService._();
@@ -634,7 +1111,13 @@ class NotificationService {
 
     const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
     const settings = InitializationSettings(android: androidSettings);
-    await _plugin.initialize(settings);
+    await _plugin.initialize(
+      settings,
+      onDidReceiveNotificationResponse: (NotificationResponse response) async {
+        await _handleNotificationAction(response);
+      },
+      onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
+    );
 
     final androidPlugin = _plugin
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
@@ -643,22 +1126,125 @@ class NotificationService {
     _initialized = true;
   }
 
-  Future<void> showTestReminder() async {
+  NotificationDetails _lockNotificationDetails() {
+    return const NotificationDetails(
+      android: AndroidNotificationDetails(
+        'milk_master_lock_channel_v2',
+        '10PM Lock Reminders',
+        channelDescription: 'Reminder with quick note input, Open, and Remind in 10 min buttons',
+        importance: Importance.high,
+        priority: Priority.high,
+        actions: <AndroidNotificationAction>[
+          AndroidNotificationAction(
+            kActionEnterDetails,
+            'Enter Details',
+            showsUserInterface: false,
+            allowGeneratedReplies: true,
+            inputs: <AndroidNotificationActionInput>[
+              AndroidNotificationActionInput(
+                label: 'Type delivery note or pending milk details...',
+              ),
+            ],
+          ),
+          AndroidNotificationAction(
+            kActionOpenApp,
+            'Open',
+            showsUserInterface: true,
+          ),
+          AndroidNotificationAction(
+            kActionRemind10Min,
+            'Remind in 10 min',
+            showsUserInterface: false,
+            cancelNotification: true,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Sends a proximity alert with custom Cow Moo sound + quick "Mark Delivered" button.
+  Future<void> showCowMooPassByAlert({
+    required Customer customer,
+    required String shift,
+    required double distanceMeters,
+  }) async {
+    await init();
+    final actionId = '$kActionMarkDeliveredPrefix${customer.id}:$shift';
+    final details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'milk_master_cow_moo_v1',
+        'Pass-by Cow Moo Alerts',
+        channelDescription: 'Plays a cow moo when you pass within 50m of an unmarked customer',
+        importance: Importance.max,
+        priority: Priority.max,
+        sound: const RawResourceAndroidNotificationSound('cow_moo'),
+        playSound: true,
+        actions: <AndroidNotificationAction>[
+          AndroidNotificationAction(
+            actionId,
+            'Mark Delivered (${formatMilkQty(customer.defaultLiters)})',
+            showsUserInterface: false,
+            cancelNotification: true,
+          ),
+          const AndroidNotificationAction(
+            kActionOpenApp,
+            'Open',
+            showsUserInterface: true,
+          ),
+        ],
+      ),
+    );
+
+    await _plugin.show(
+      1000 + (customer.id ?? 0),
+      'Missed ${customer.name}? (${distanceMeters.round()}m away)',
+      'Tap below to mark ${formatMilkQty(customer.defaultLiters)} delivered (${shift == "evening" ? "Evening" : "Morning"}).',
+      details,
+    );
+  }
+
+  Future<void> showTestCowMooAlert() async {
     await init();
     const details = NotificationDetails(
       android: AndroidNotificationDetails(
-        'milk_master_lock_channel',
-        '10PM Lock Reminders',
-        channelDescription: 'Daily 9:30 PM reminder to review and lock milk deliveries',
-        importance: Importance.high,
-        priority: Priority.high,
+        'milk_master_cow_moo_v1',
+        'Pass-by Cow Moo Alerts',
+        channelDescription: 'Plays a cow moo when you pass within 50m of an unmarked customer',
+        importance: Importance.max,
+        priority: Priority.max,
+        sound: RawResourceAndroidNotificationSound('cow_moo'),
+        playSound: true,
       ),
     );
     await _plugin.show(
+      999,
+      'Cow Moo Alert Test',
+      'Pass-by alert plays this sound within 50m of an unmarked customer!',
+      details,
+    );
+  }
+
+  Future<void> showTestReminder() async {
+    await init();
+    await _plugin.show(
       930,
       'Milk Master 9:30 PM Reminder',
-      '30 minutes left to verify today\'s deliveries before the 10:00 PM lock!',
-      details,
+      'Enter today\'s note below, tap Open, or snooze for 10 min.',
+      _lockNotificationDetails(),
+    );
+  }
+
+  Future<void> scheduleSnooze10Min() async {
+    await init();
+    final scheduled = tz.TZDateTime.now(tz.local).add(const Duration(minutes: 10));
+    await _plugin.zonedSchedule(
+      932,
+      'Milk Master Reminder (Snoozed 10 min)',
+      'Time to lock today\'s milk register.',
+      scheduled,
+      _lockNotificationDetails(),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
     );
   }
 
@@ -670,107 +1256,416 @@ class NotificationService {
       scheduled = scheduled.add(const Duration(days: 1));
     }
 
-    const details = NotificationDetails(
-      android: AndroidNotificationDetails(
-        'milk_master_lock_channel',
-        '10PM Lock Reminders',
-        channelDescription: 'Daily 9:30 PM reminder to review and lock milk deliveries',
-        importance: Importance.high,
-        priority: Priority.high,
-      ),
-    );
-
     await _plugin.zonedSchedule(
       931,
       'Milk Master 10PM Lock Reminder',
-      'Check today\'s milk deliveries and lock your daily register.',
+      'Enter details below, tap Open, or Remind in 10 min.',
       scheduled,
-      details,
+      _lockNotificationDetails(),
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
       matchDateTimeComponents: DateTimeComponents.time,
     );
+    await SettingsService.instance.setReminderEnabled(true);
+  }
+
+  Future<void> cancelDailyReminder() async {
+    await init();
+    await _plugin.cancel(931);
+    await SettingsService.instance.setReminderEnabled(false);
   }
 }
 EOF
 
-echo "=== Writing lib/features/settings/settings_dialog.dart ==="
-cat << 'EOF' > lib/features/settings/settings_dialog.dart
+echo "=== Writing lib/core/services/proximity_monitor.dart ==="
+cat << 'EOF' > lib/core/services/proximity_monitor.dart
+import 'dart:async';
+import 'package:geolocator/geolocator.dart';
+import 'package:intl/intl.dart';
+import '../db/database_helper.dart';
+import 'notification_service.dart';
+import 'settings_service.dart';
+
+class ProximityMonitor {
+  ProximityMonitor._();
+  static final ProximityMonitor instance = ProximityMonitor._();
+
+  StreamSubscription<Position>? _sub;
+  final Set<String> _alertedToday = {};
+  String _lastDate = '';
+
+  Future<void> start() async {
+    if (_sub != null) return;
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm != LocationPermission.always && perm != LocationPermission.whileInUse) {
+        return;
+      }
+      _sub = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 15,
+        ),
+      ).listen(_onPosition);
+    } catch (_) {}
+  }
+
+  Future<void> _onPosition(Position pos) async {
+    final enabled = await SettingsService.instance.isCowMooAlertEnabled();
+    if (!enabled) return;
+
+    final now = DateTime.now();
+    final todayKey = DateFormat('yyyy-MM-dd').format(now);
+    if (_lastDate != todayKey) {
+      _alertedToday.clear();
+      _lastDate = todayKey;
+    }
+
+    final morningCutoff = await SettingsService.instance.getMorningCutoffHour();
+    final eveningEnabled = SettingsService.instance.eveningShiftEnabled.value;
+    final eveningStart = await SettingsService.instance.getEveningStartHour();
+
+    String? activeShift;
+    if (now.hour < morningCutoff) {
+      activeShift = 'morning';
+    } else if (eveningEnabled && now.hour >= eveningStart) {
+      activeShift = 'evening';
+    }
+    if (activeShift == null) return;
+
+    final customers = await DatabaseHelper.instance.getCustomers();
+    final deliveries = await DatabaseHelper.instance.getDeliveriesForDate(todayKey, shift: activeShift);
+
+    for (final c in customers) {
+      if (c.isPaused) continue;
+      if (!c.matchesShift(activeShift)) continue;
+      if (c.latitude == null || c.longitude == null) continue;
+      final entry = deliveries[c.id];
+      if (entry != null && entry.delivered) continue;
+
+      final alertKey = '${todayKey}_${activeShift}_${c.id}';
+      if (_alertedToday.contains(alertKey)) continue;
+
+      final distance = Geolocator.distanceBetween(
+        pos.latitude,
+        pos.longitude,
+        c.latitude!,
+        c.longitude!,
+      );
+
+      if (distance <= 50.0) {
+        _alertedToday.add(alertKey);
+        await NotificationService.instance.showCowMooPassByAlert(
+          customer: c,
+          shift: activeShift,
+          distanceMeters: distance,
+        );
+      }
+    }
+  }
+
+  void stop() {
+    _sub?.cancel();
+    _sub = null;
+  }
+}
+EOF
+
+echo "=== Writing lib/features/settings/settings_screen.dart ==="
+cat << 'EOF' > lib/features/settings/settings_screen.dart
 import 'package:flutter/material.dart';
+import '../../core/services/dairy_engine.dart';
+import '../../core/services/notification_service.dart';
 import '../../core/services/settings_service.dart';
 
-Future<bool> showUpiSettingsDialog(BuildContext context) async {
-  final currentUpi = await SettingsService.instance.getUpiId();
-  final currentDairy = await SettingsService.instance.getDairyName();
-  final currentRate = await SettingsService.instance.getDefaultRate();
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key});
 
-  final upiController = TextEditingController(text: currentUpi);
-  final dairyController = TextEditingController(text: currentDairy);
-  final rateController = TextEditingController(text: currentRate.toStringAsFixed(0));
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
 
-  if (!context.mounted) return false;
+class _SettingsScreenState extends State<SettingsScreen> {
+  final _upiController = TextEditingController();
+  final _dairyController = TextEditingController();
+  final _rateController = TextEditingController();
+  bool _darkMode = false;
+  bool _reminderEnabled = false;
+  bool _eveningShiftEnabled = false;
+  int _morningCutoffHour = 9;
+  int _eveningStartHour = 18;
+  bool _cowMooEnabled = true;
+  bool _loading = true;
 
-  final saved = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('Dairy & UPI Settings'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: upiController,
-              decoration: const InputDecoration(
-                labelText: 'Your UPI ID',
-                hintText: 'e.g. name@okaxis or 9876543210@ybl',
-                prefixIcon: Icon(Icons.qr_code_2),
-                border: OutlineInputBorder(),
-              ),
-              keyboardType: TextInputType.emailAddress,
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: dairyController,
-              decoration: const InputDecoration(
-                labelText: 'Dairy / Business Name',
-                hintText: 'Milk Master Dairy',
-                prefixIcon: Icon(Icons.storefront),
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: rateController,
-              decoration: const InputDecoration(
-                labelText: 'Default Rate per Liter (Rs.)',
-                prefixIcon: Icon(Icons.currency_rupee),
-                border: OutlineInputBorder(),
-              ),
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            ),
-          ],
-        ),
+  @override
+  void initState() {
+    super.initState();
+    _loadSettings();
+  }
+
+  Future<void> _loadSettings() async {
+    final upi = await SettingsService.instance.getUpiId();
+    final dairy = await SettingsService.instance.getDairyName();
+    final rate = await SettingsService.instance.getDefaultRate();
+    final reminder = await SettingsService.instance.isReminderEnabled();
+    final morningCutoff = await SettingsService.instance.getMorningCutoffHour();
+    final eveningStart = await SettingsService.instance.getEveningStartHour();
+    final cowMoo = await SettingsService.instance.isCowMooAlertEnabled();
+    if (!mounted) return;
+    setState(() {
+      _upiController.text = upi;
+      _dairyController.text = dairy;
+      _rateController.text = rate.toStringAsFixed(0);
+      _darkMode = SettingsService.instance.isDarkMode.value;
+      _eveningShiftEnabled = SettingsService.instance.eveningShiftEnabled.value;
+      _reminderEnabled = reminder;
+      _morningCutoffHour = morningCutoff;
+      _eveningStartHour = eveningStart;
+      _cowMooEnabled = cowMoo;
+      _loading = false;
+    });
+  }
+
+  Future<void> _saveAll() async {
+    await SettingsService.instance.setUpiId(_upiController.text);
+    await SettingsService.instance.setDairyName(_dairyController.text);
+    final parsedRate = double.tryParse(_rateController.text.trim()) ?? 70.0;
+    await SettingsService.instance.setDefaultRate(parsedRate);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('All settings saved!')),
+    );
+  }
+
+  String _formatHour(int h) {
+    if (h == 0) return '12:00 AM';
+    if (h < 12) return '$h:00 AM';
+    if (h == 12) return '12:00 PM';
+    return '${h - 12}:00 PM';
+  }
+
+  @override
+  void dispose() {
+    _upiController.dispose();
+    _dairyController.dispose();
+    _rateController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Settings'),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(ctx).pop(false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () async {
-            await SettingsService.instance.setUpiId(upiController.text);
-            await SettingsService.instance.setDairyName(dairyController.text);
-            final parsedRate = double.tryParse(rateController.text) ?? 70.0;
-            await SettingsService.instance.setDefaultRate(parsedRate);
-            if (ctx.mounted) Navigator.of(ctx).pop(true);
-          },
-          child: const Text('Save'),
-        ),
-      ],
-    ),
-  );
-
-  return saved ?? false;
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Appearance', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 6),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          secondary: Icon(
+                            _darkMode ? Icons.dark_mode : Icons.light_mode,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          title: const Text('Pitch-Black AMOLED Dark Mode'),
+                          subtitle: Text(_darkMode ? 'Active: Pure black #000000' : 'Active: Green-tinted light theme'),
+                          value: _darkMode,
+                          onChanged: (val) async {
+                            setState(() => _darkMode = val);
+                            await SettingsService.instance.setDarkMode(val);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Delivery Shifts & Cow Moo Alert', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 8),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.wb_sunny_outlined),
+                          title: const Text('Morning Delivery Until'),
+                          trailing: DropdownButton<int>(
+                            value: _morningCutoffHour,
+                            items: [7, 8, 9, 10, 11, 12]
+                                .map((h) => DropdownMenuItem(value: h, child: Text(_formatHour(h))))
+                                .toList(),
+                            onChanged: (v) async {
+                              if (v == null) return;
+                              setState(() => _morningCutoffHour = v);
+                              await SettingsService.instance.setMorningCutoffHour(v);
+                            },
+                          ),
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          secondary: const Icon(Icons.nights_stay_outlined),
+                          title: const Text('Enable Evening 2nd Shift'),
+                          subtitle: Text('Starts after ${_formatHour(_eveningStartHour)} (kept separate from Morning route)'),
+                          value: _eveningShiftEnabled,
+                          onChanged: (val) async {
+                            setState(() => _eveningShiftEnabled = val);
+                            await SettingsService.instance.setEveningShiftEnabled(val);
+                          },
+                        ),
+                        if (_eveningShiftEnabled)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.schedule),
+                            title: const Text('Evening Shift Starts At'),
+                            trailing: DropdownButton<int>(
+                              value: _eveningStartHour,
+                              items: [16, 17, 18, 19, 20]
+                                  .map((h) => DropdownMenuItem(value: h, child: Text(_formatHour(h))))
+                                  .toList(),
+                              onChanged: (v) async {
+                                if (v == null) return;
+                                setState(() => _eveningStartHour = v);
+                                await SettingsService.instance.setEveningStartHour(v);
+                              },
+                            ),
+                          ),
+                        const Divider(),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          secondary: const Icon(Icons.volume_up_outlined),
+                          title: const Text('50m Pass-by Cow Moo Alert'),
+                          subtitle: const Text('Alerts if you pass an unmarked customer within 50m'),
+                          value: _cowMooEnabled,
+                          onChanged: (val) async {
+                            setState(() => _cowMooEnabled = val);
+                            await SettingsService.instance.setCowMooAlertEnabled(val);
+                          },
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            await NotificationService.instance.showTestCowMooAlert();
+                          },
+                          icon: const Icon(Icons.notifications_active_outlined),
+                          label: const Text('Test Cow Moo Sound'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Business & UPI QR Setup', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _upiController,
+                          decoration: const InputDecoration(
+                            labelText: 'Your UPI ID (for QR code only)',
+                            hintText: 'e.g. name@okaxis or 9876543210@ybl',
+                            prefixIcon: Icon(Icons.qr_code_2),
+                          ),
+                          keyboardType: TextInputType.emailAddress,
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _dairyController,
+                          decoration: const InputDecoration(
+                            labelText: 'Dairy / Business Name',
+                            prefixIcon: Icon(Icons.storefront),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _rateController,
+                          decoration: const InputDecoration(
+                            labelText: 'Default Rate per Liter (Rs.)',
+                            prefixIcon: Icon(Icons.currency_rupee),
+                          ),
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        ),
+                        const SizedBox(height: 14),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: _saveAll,
+                            icon: const Icon(Icons.save),
+                            label: const Text('Save Business & UPI Settings'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('10PM Lock Notification', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          secondary: const Icon(Icons.notifications_active_outlined),
+                          title: const Text('Daily 9:30 PM Reminder'),
+                          subtitle: const Text('Note input, Open, and Remind in 10 min buttons'),
+                          value: _reminderEnabled,
+                          onChanged: (val) async {
+                            setState(() => _reminderEnabled = val);
+                            if (val) {
+                              await NotificationService.instance.scheduleDaily930PmReminder();
+                            } else {
+                              await NotificationService.instance.cancelDailyReminder();
+                            }
+                          },
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            await NotificationService.instance.showTestReminder();
+                          },
+                          icon: const Icon(Icons.notification_important_outlined),
+                          label: const Text('Send Test 9:30 PM Notification'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.cloud_upload_outlined),
+                    title: const Text('Backup Database'),
+                    subtitle: const Text('Share milk_master.db to Google Drive or WhatsApp'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      await DairyEngine.backupDatabase();
+                    },
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
 }
 EOF
 
@@ -780,9 +1675,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/db/database_helper.dart';
 import '../../core/models/dairy_models.dart';
-import '../../core/services/dairy_engine.dart';
 import '../../core/services/settings_service.dart';
-import '../settings/settings_dialog.dart';
+import '../settings/settings_screen.dart';
 
 class DeliveriesTab extends StatefulWidget {
   const DeliveriesTab({super.key});
@@ -793,12 +1687,17 @@ class DeliveriesTab extends StatefulWidget {
 
 class _DeliveriesTabState extends State<DeliveriesTab> {
   DateTime _selectedDate = DateTime.now();
+  String _activeShift = 'morning';
+  String _searchQuery = '';
+  bool _onlyUnmarked = false;
   List<Customer> _customers = [];
   Map<int, DeliveryEntry> _deliveries = {};
   bool _isLocked = false;
   bool _loading = true;
+  final TextEditingController _searchCtrl = TextEditingController();
 
   String get _dateKey => DateFormat('yyyy-MM-dd').format(_selectedDate);
+  String get _todayKey => DateFormat('yyyy-MM-dd').format(DateTime.now());
 
   @override
   void initState() {
@@ -809,7 +1708,7 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
   Future<void> _loadData() async {
     setState(() => _loading = true);
     final customers = await DatabaseHelper.instance.getCustomers();
-    final deliveries = await DatabaseHelper.instance.getDeliveriesForDate(_dateKey);
+    final deliveries = await DatabaseHelper.instance.getDeliveriesForDate(_dateKey, shift: _activeShift);
     final locked = await DatabaseHelper.instance.isDayLocked(_dateKey);
     if (!mounted) return;
     setState(() {
@@ -820,34 +1719,134 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
     });
   }
 
-  Future<void> _updateDelivery(Customer customer, double liters, bool delivered) async {
+  Future<void> _updateDelivery(Customer customer, double liters, bool delivered, {String note = ''}) async {
     if (_isLocked) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('This day is locked. Unlock it in the 10PM Lock tab to edit.')),
       );
       return;
     }
+    if (customer.isPaused && delivered) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${customer.name} is paused. Tap Resume first to deliver.')),
+      );
+      return;
+    }
+    final existingNote = note.isNotEmpty ? note : (_deliveries[customer.id]?.note ?? '');
     final entry = DeliveryEntry(
       customerId: customer.id!,
       date: _dateKey,
+      shift: _activeShift,
       liters: liters < 0 ? 0 : liters,
       ratePerLiter: customer.ratePerLiter,
       delivered: delivered,
+      note: existingNote,
     );
+    if (note == 'Cash Paid' && delivered) {
+      await DatabaseHelper.instance.recordPayment(
+        PaymentEntry(
+          customerId: customer.id!,
+          date: _dateKey,
+          amount: liters * customer.ratePerLiter,
+          mode: 'Cash',
+          note: 'Quick Cash Paid tag',
+        ),
+      );
+    }
     await DatabaseHelper.instance.upsertDelivery(entry);
     await _loadData();
   }
 
+  Future<void> _confirmResumeCustomer(Customer customer) async {
+    await DatabaseHelper.instance.updateCustomer(
+      customer.copyWith(isPaused: false, clearResumeDate: true),
+    );
+    await _loadData();
+  }
+
+  Future<void> _keepPausedCustomer(Customer customer) async {
+    await DatabaseHelper.instance.updateCustomer(
+      customer.copyWith(isPaused: true, clearResumeDate: true),
+    );
+    await _loadData();
+  }
+
+  Future<void> _showPauseDialog(Customer customer) async {
+    if (customer.isPaused) {
+      await _confirmResumeCustomer(customer);
+      return;
+    }
+    DateTime? selectedResumeDate;
+    final action = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          title: Text('Pause ${customer.name}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Paused customers are skipped from deliveries and Cow Moo alerts until you resume.'),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final picked = await showDatePicker(
+                    context: ctx,
+                    initialDate: DateTime.now().add(const Duration(days: 3)),
+                    firstDate: DateTime.now().add(const Duration(days: 1)),
+                    lastDate: DateTime.now().add(const Duration(days: 365)),
+                  );
+                  if (picked != null) {
+                    setModalState(() => selectedResumeDate = picked);
+                  }
+                },
+                icon: const Icon(Icons.calendar_today, size: 18),
+                label: Text(
+                  selectedResumeDate == null
+                      ? 'Optional: Check resume on date'
+                      : 'Check on ${DateFormat('dd MMM yyyy').format(selectedResumeDate!)}',
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Note: On that date, the app will ask you to confirm before resuming.',
+                style: TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Pause Customer'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == true) {
+      await DatabaseHelper.instance.updateCustomer(
+        customer.copyWith(
+          isPaused: true,
+          resumeDate: selectedResumeDate != null ? DateFormat('yyyy-MM-dd').format(selectedResumeDate!) : null,
+        ),
+      );
+      await _loadData();
+    }
+  }
+
   Future<void> _showAddOrEditCustomerDialog([Customer? existing]) async {
     final defaultRate = await SettingsService.instance.getDefaultRate();
+    final eveningEnabled = SettingsService.instance.eveningShiftEnabled.value;
     if (!mounted) return;
 
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
     final addrCtrl = TextEditingController(text: existing?.address ?? '');
-    final litersCtrl = TextEditingController(
-      text: (existing?.defaultLiters ?? 1.0).toString(),
-    );
+    double selectedQty = existing?.defaultLiters ?? 0.5;
     final rateCtrl = TextEditingController(
       text: (existing?.ratePerLiter ?? defaultRate).toStringAsFixed(0),
     );
@@ -855,6 +1854,7 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
       text: (existing?.openingBalance ?? 0.0).toStringAsFixed(0),
     );
     String milkType = existing?.milkType ?? 'Buffalo';
+    String shift = existing?.shift ?? 'morning';
 
     final saved = await showDialog<bool>(
       context: context,
@@ -864,30 +1864,80 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 TextField(
                   controller: nameCtrl,
                   decoration: const InputDecoration(labelText: 'Customer Name *'),
                 ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: phoneCtrl,
                   decoration: const InputDecoration(labelText: 'WhatsApp Phone Number'),
                   keyboardType: TextInputType.phone,
                 ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: addrCtrl,
                   decoration: const InputDecoration(labelText: 'Address / Landmark'),
                 ),
+                const SizedBox(height: 12),
+                const Text('Default Milk Quantity', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: kStandardQuantities.map((q) {
+                    final selected = (selectedQty - q.liters).abs() < 0.001;
+                    return ChoiceChip(
+                      label: Text(q.label),
+                      selected: selected,
+                      onSelected: (_) => setModalState(() => selectedQty = q.liters),
+                    );
+                  }).toList(),
+                ),
+                Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.secondaryContainer.withOpacity(0.45),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              'Load Sheet: Buffalo ${formatMilkQty(loadBuffalo)} • Cow ${formatMilkQty(loadCow)}${loadMixed > 0 ? " • Mixed ${formatMilkQty(loadMixed)}" : ""}',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              textAlign: TextAlign.center,
+            ),
+          ),
+          if (eveningEnabled) ...[
+                  const SizedBox(height: 12),
+                  const Text('Delivery Shift', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Morning'),
+                        selected: shift == 'morning',
+                        onSelected: (_) => setModalState(() => shift = 'morning'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Evening'),
+                        selected: shift == 'evening',
+                        onSelected: (_) => setModalState(() => shift = 'evening'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Both'),
+                        selected: shift == 'both',
+                        onSelected: (_) => setModalState(() => shift = 'both'),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 10),
                 Row(
                   children: [
-                    Expanded(
-                      child: TextField(
-                        controller: litersCtrl,
-                        decoration: const InputDecoration(labelText: 'Daily Liters'),
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
                     Expanded(
                       child: TextField(
                         controller: rateCtrl,
@@ -895,14 +1945,17 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       ),
                     ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: balanceCtrl,
+                        decoration: const InputDecoration(labelText: 'Opening Due'),
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      ),
+                    ),
                   ],
                 ),
-                TextField(
-                  controller: balanceCtrl,
-                  decoration: const InputDecoration(labelText: 'Opening Balance (Rs.)'),
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   value: milkType,
                   decoration: const InputDecoration(labelText: 'Milk Type'),
@@ -938,9 +1991,12 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
                   name: nameCtrl.text.trim(),
                   phone: phoneCtrl.text.trim(),
                   address: addrCtrl.text.trim(),
-                  defaultLiters: double.tryParse(litersCtrl.text) ?? 1.0,
+                  defaultLiters: selectedQty,
                   ratePerLiter: double.tryParse(rateCtrl.text) ?? defaultRate,
                   milkType: milkType,
+                  shift: shift,
+                  isPaused: existing?.isPaused ?? false,
+                  resumeDate: existing?.resumeDate,
                   latitude: existing?.latitude,
                   longitude: existing?.longitude,
                   openingBalance: double.tryParse(balanceCtrl.text) ?? 0.0,
@@ -965,7 +2021,41 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
   }
 
   @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final eveningEnabled = SettingsService.instance.eveningShiftEnabled.value;
+    if (!eveningEnabled && _activeShift == 'evening') {
+      _activeShift = 'morning';
+    }
+
+    // Customers waiting for resume confirmation today
+    final dueToResume = _customers.where((c) {
+      if (!c.isPaused || c.resumeDate == null) return false;
+      return c.resumeDate!.compareTo(_todayKey) <= 0;
+    }).toList();
+
+    final shiftCustomers = _customers.where((c) => c.matchesShift(_activeShift)).toList();
+
+    final filteredCustomers = shiftCustomers.where((c) {
+      if (_searchQuery.isNotEmpty) {
+        final q = _searchQuery.toLowerCase();
+        if (!c.name.toLowerCase().contains(q) && !c.address.toLowerCase().contains(q)) {
+          return false;
+        }
+      }
+      if (_onlyUnmarked) {
+        if (c.isPaused) return false;
+        final e = _deliveries[c.id];
+        if (e != null && e.delivered) return false;
+      }
+      return true;
+    }).toList();
+
     double totalLiters = 0;
     double totalAmount = 0;
     for (final entry in _deliveries.values) {
@@ -975,27 +2065,33 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
       }
     }
 
+    // Load Sheet totals by milk type for active shift customers
+    double loadBuffalo = 0;
+    double loadCow = 0;
+    double loadMixed = 0;
+    for (final c in shiftCustomers) {
+      if (c.isPaused) continue;
+      final q = _deliveries[c.id]?.liters ?? c.defaultLiters;
+      if (c.milkType == 'Cow') {
+        loadCow += q;
+      } else if (c.milkType == 'Mixed') {
+        loadMixed += q;
+      } else {
+        loadBuffalo += q;
+      }
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Milk Master'),
         actions: [
           IconButton(
-            tooltip: 'Backup Database to Drive / WhatsApp',
-            icon: const Icon(Icons.cloud_upload_outlined),
-            onPressed: () async {
-              await DairyEngine.backupDatabase();
-            },
-          ),
-          IconButton(
-            tooltip: 'UPI & Dairy Settings',
+            tooltip: 'Settings',
             icon: const Icon(Icons.settings),
-            onPressed: () async {
-              final changed = await showUpiSettingsDialog(context);
-              if (changed && mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('UPI & Dairy settings saved')),
-                );
-              }
+            onPressed: () {
+              Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const SettingsScreen()))
+                  .then((_) => _loadData());
             },
           ),
         ],
@@ -1003,8 +2099,8 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
       body: Column(
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.4),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.35),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -1013,22 +2109,18 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
                     IconButton(
                       icon: const Icon(Icons.chevron_left),
                       onPressed: () {
-                        setState(() {
-                          _selectedDate = _selectedDate.subtract(const Duration(days: 1));
-                        });
+                        setState(() => _selectedDate = _selectedDate.subtract(const Duration(days: 1)));
                         _loadData();
                       },
                     ),
                     Text(
                       DateFormat('dd MMM yyyy').format(_selectedDate),
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                     ),
                     IconButton(
                       icon: const Icon(Icons.chevron_right),
                       onPressed: () {
-                        setState(() {
-                          _selectedDate = _selectedDate.add(const Duration(days: 1));
-                        });
+                        setState(() => _selectedDate = _selectedDate.add(const Duration(days: 1)));
                         _loadData();
                       },
                     ),
@@ -1037,28 +2129,122 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Text(
-                      '${totalLiters.toStringAsFixed(1)} L',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                    ),
+                    Text(formatMilkQty(totalLiters), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                     Text(
                       'Rs. ${totalAmount.toStringAsFixed(0)}',
-                      style: TextStyle(color: Theme.of(context).colorScheme.primary),
+                      style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w600),
                     ),
                   ],
                 ),
               ],
             ),
           ),
+          if (eveningEnabled)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Center(child: Text('Morning (until 9 AM)')),
+                      selected: _activeShift == 'morning',
+                      onSelected: (_) {
+                        setState(() => _activeShift = 'morning');
+                        _loadData();
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Center(child: Text('Evening (after 6 PM)')),
+                      selected: _activeShift == 'evening',
+                      onSelected: (_) {
+                        setState(() => _activeShift = 'evening');
+                        _loadData();
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _searchCtrl,
+                    decoration: InputDecoration(
+                      hintText: 'Search customer or area...',
+                      prefixIcon: const Icon(Icons.search, size: 20),
+                      isDense: true,
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                            )
+                          : null,
+                    ),
+                    onChanged: (v) => setState(() => _searchQuery = v.trim()),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilterChip(
+                  label: const Text('Unmarked'),
+                  selected: _onlyUnmarked,
+                  onSelected: (v) => setState(() => _onlyUnmarked = v),
+                ),
+              ],
+            ),
+          ),
+          if (dueToResume.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.amber.withOpacity(0.22),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.amber),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: dueToResume.map((c) {
+                  return Row(
+                    children: [
+                      const Icon(Icons.pause_circle_filled, color: Colors.orange, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Resume ${c.name} today?',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => _keepPausedCustomer(c),
+                        child: const Text('Keep Paused'),
+                      ),
+                      FilledButton(
+                        onPressed: () => _confirmResumeCustomer(c),
+                        child: const Text('Resume'),
+                      ),
+                    ],
+                  );
+                }).toList(),
+              ),
+            ),
           if (_isLocked)
             Container(
               width: double.infinity,
-              color: Colors.amber.shade100,
-              padding: const EdgeInsets.all(8),
+              color: Colors.amber.withOpacity(0.25),
+              padding: const EdgeInsets.all(6),
               child: const Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.lock, size: 16),
+                  Icon(Icons.lock, size: 15),
                   SizedBox(width: 6),
                   Text('Day Locked — Unlock in 10PM Lock tab to edit'),
                 ],
@@ -1067,91 +2253,152 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : _customers.isEmpty
+                : filteredCustomers.isEmpty
                     ? Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.local_drink_outlined, size: 64, color: Colors.grey),
-                            const SizedBox(height: 12),
-                            const Text('No customers yet'),
-                            const SizedBox(height: 8),
-                            FilledButton.icon(
-                              onPressed: () => _showAddOrEditCustomerDialog(),
-                              icon: const Icon(Icons.person_add),
-                              label: const Text('Add First Customer'),
-                            ),
+                            const Icon(Icons.local_drink_outlined, size: 60, color: Colors.grey),
+                            const SizedBox(height: 10),
+                            Text(_customers.isEmpty ? 'No customers yet' : 'No matching customers'),
+                            if (_customers.isEmpty) ...[
+                              const SizedBox(height: 8),
+                              FilledButton.icon(
+                                onPressed: () => _showAddOrEditCustomerDialog(),
+                                icon: const Icon(Icons.person_add),
+                                label: const Text('Add First Customer'),
+                              ),
+                            ],
                           ],
                         ),
                       )
                     : ListView.builder(
                         padding: const EdgeInsets.all(12),
-                        itemCount: _customers.length,
+                        itemCount: filteredCustomers.length,
                         itemBuilder: (context, index) {
-                          final customer = _customers[index];
+                          final customer = filteredCustomers[index];
                           final entry = _deliveries[customer.id];
                           final delivered = entry?.delivered ?? false;
                           final liters = entry?.liters ?? customer.defaultLiters;
 
-                          return Card(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: InkWell(
-                                      onTap: () => _showAddOrEditCustomerDialog(customer),
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            customer.name,
-                                            style: const TextStyle(
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.bold,
+                          return Opacity(
+                            opacity: customer.isPaused ? 0.6 : 1.0,
+                            child: Card(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: InkWell(
+                                            onTap: () => _showAddOrEditCustomerDialog(customer),
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Row(
+                                                  children: [
+                                                    Flexible(
+                                                      child: Text(
+                                                        customer.name,
+                                                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                                        overflow: TextOverflow.ellipsis,
+                                                      ),
+                                                    ),
+                                                    if (customer.isPaused) ...[
+                                                      const SizedBox(width: 6),
+                                                      const Chip(
+                                                        label: Text('PAUSED', style: TextStyle(fontSize: 10)),
+                                                        visualDensity: VisualDensity.compact,
+                                                        padding: EdgeInsets.zero,
+                                                      ),
+                                                    ],
+                                                  ],
+                                                ),
+                                                Text(
+                                                  '${customer.milkType} • Rs.${customer.ratePerLiter.toStringAsFixed(0)}/L • ${formatMilkQty(liters)}${customer.resumeDate != null ? " • Check ${customer.resumeDate}" : ""}',
+                                                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.primary),
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            '${customer.milkType} • Rs.${customer.ratePerLiter.toStringAsFixed(0)}/L',
-                                            style: const TextStyle(color: Colors.grey),
+                                        ),
+                                        IconButton(
+                                          tooltip: customer.isPaused ? 'Resume Customer' : 'Pause Customer',
+                                          icon: Icon(
+                                            customer.isPaused ? Icons.play_circle_outline : Icons.pause_circle_outline,
+                                            color: customer.isPaused ? Colors.green : Colors.orange,
+                                          ),
+                                          onPressed: () => _showPauseDialog(customer),
+                                        ),
+                                        FilterChip(
+                                          label: Text(delivered ? 'Delivered' : 'Mark'),
+                                          selected: delivered,
+                                          onSelected: customer.isPaused
+                                              ? null
+                                              : (val) => _updateDelivery(customer, liters, val),
+                                        ),
+                                      ],
+                                    ),
+                                    if (!customer.isPaused) ...[
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        children: [
+                                          ...kStandardQuantities.map((q) {
+                                            final active = delivered && (liters - q.liters).abs() < 0.001;
+                                            return ChoiceChip(
+                                              label: Text(q.label),
+                                              selected: active,
+                                              visualDensity: VisualDensity.compact,
+                                              onSelected: (_) => _updateDelivery(customer, q.liters, true),
+                                            );
+                                          }),
+                                          IconButton(
+                                            visualDensity: VisualDensity.compact,
+                                            tooltip: '+250 ml',
+                                            icon: const Icon(Icons.add_circle_outline, size: 20),
+                                            onPressed: () => _updateDelivery(customer, liters + 0.25, true),
                                           ),
                                         ],
                                       ),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.remove_circle_outline),
-                                    onPressed: () => _updateDelivery(
-                                      customer,
-                                      (liters - 0.5).clamp(0.0, 100.0),
-                                      true,
-                                    ),
-                                  ),
-                                  Text(
-                                    '${liters.toStringAsFixed(1)} L',
-                                    style: const TextStyle(fontWeight: FontWeight.bold),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.add_circle_outline),
-                                    onPressed: () => _updateDelivery(
-                                      customer,
-                                      liters + 0.5,
-                                      true,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  FilterChip(
-                                    label: Text(delivered ? 'Done' : 'Mark'),
-                                    selected: delivered,
-                                    onSelected: (val) => _updateDelivery(
-                                      customer,
-                                      liters,
-                                      val,
-                                    ),
-                                  ),
-                                ],
+                                      const SizedBox(height: 4),
+                                      Wrap(
+                                        spacing: 6,
+                                        children: [
+                                          ActionChip(
+                                            label: Text(
+                                              entry?.note == 'Extra' ? 'Extra ✓' : 'Extra',
+                                              style: const TextStyle(fontSize: 11),
+                                            ),
+                                            visualDensity: VisualDensity.compact,
+                                            onPressed: () => _updateDelivery(customer, liters + 0.25, true, note: 'Extra'),
+                                          ),
+                                          ActionChip(
+                                            label: Text(
+                                              entry?.note == 'Skipped' ? 'Skipped ✓' : 'Skipped',
+                                              style: const TextStyle(fontSize: 11),
+                                            ),
+                                            visualDensity: VisualDensity.compact,
+                                            onPressed: () => _updateDelivery(customer, 0.0, false, note: 'Skipped'),
+                                          ),
+                                          ActionChip(
+                                            label: Text(
+                                              entry?.note == 'Cash Paid' ? 'Cash Paid ✓' : 'Cash Paid',
+                                              style: const TextStyle(fontSize: 11),
+                                            ),
+                                            visualDensity: VisualDensity.compact,
+                                            onPressed: () => _updateDelivery(customer, liters, true, note: 'Cash Paid'),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ],
+                                ),
                               ),
                             ),
                           );
@@ -1176,12 +2423,13 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../core/models/dairy_models.dart';
 import '../../core/services/dairy_engine.dart';
 import '../../core/services/settings_service.dart';
-import '../settings/settings_dialog.dart';
+import '../settings/settings_screen.dart';
 
 class BillQrSheet extends StatefulWidget {
   final CustomerBillSummary summary;
@@ -1202,6 +2450,7 @@ class _BillQrSheetState extends State<BillQrSheet> {
   late final TextEditingController _amountController;
   String _upiId = '';
   String _dairyName = 'Milk Master Dairy';
+  bool _includeDateWise = true;
   bool _sharing = false;
 
   @override
@@ -1225,10 +2474,12 @@ class _BillQrSheetState extends State<BillQrSheet> {
 
   double get _currentAmount => double.tryParse(_amountController.text.trim()) ?? widget.summary.netDue;
 
-  Future<void> _shareQrToCustomer() async {
+  Future<void> _sendQrDirectlyToWhatsApp() async {
     if (_upiId.trim().isEmpty) {
-      final saved = await showUpiSettingsDialog(context);
-      if (saved) await _loadSettings();
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const SettingsScreen()),
+      );
+      await _loadSettings();
       if (_upiId.trim().isEmpty) return;
     }
 
@@ -1246,16 +2497,19 @@ class _BillQrSheetState extends State<BillQrSheet> {
       final file = File('${dir.path}/bill_qr_${safeName}_${_currentAmount.toStringAsFixed(0)}.png');
       await file.writeAsBytes(byteData.buffer.asUint8List());
 
-      final message = DairyEngine.buildBillMessage(
+      final message = DairyEngine.buildBillBreakdownMessage(
         dairyName: _dairyName,
-        customerName: widget.summary.customer.name,
+        summary: widget.summary,
         monthLabel: widget.monthLabel,
-        totalLiters: widget.summary.totalLiters,
-        amountDue: _currentAmount,
-        upiId: _upiId,
+        billAmount: _currentAmount,
+        includeDateWise: _includeDateWise,
       );
 
-      await DairyEngine.shareQrBillImage(qrImageFile: file, message: message);
+      await DairyEngine.sendQrDirectlyToWhatsApp(
+        qrImageFile: file,
+        message: message,
+        phone: widget.summary.customer.phone,
+      );
     } finally {
       if (mounted) setState(() => _sharing = false);
     }
@@ -1293,17 +2547,16 @@ class _BillQrSheetState extends State<BillQrSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
-                  'Bill Payment QR',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
+                const Text('Bill Breakdown & QR', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 TextButton.icon(
                   onPressed: () async {
-                    final saved = await showUpiSettingsDialog(context);
-                    if (saved) await _loadSettings();
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                    );
+                    await _loadSettings();
                   },
-                  icon: const Icon(Icons.edit, size: 18),
-                  label: Text(_upiId.isEmpty ? 'Set UPI ID' : 'Change UPI'),
+                  icon: const Icon(Icons.settings, size: 18),
+                  label: const Text('Settings'),
                 ),
               ],
             ),
@@ -1313,35 +2566,42 @@ class _BillQrSheetState extends State<BillQrSheet> {
               decoration: const InputDecoration(
                 labelText: 'Bill Amount for QR (Rs.)',
                 prefixIcon: Icon(Icons.currency_rupee),
-                border: OutlineInputBorder(),
               ),
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               onChanged: (_) => setState(() {}),
             ),
-            const SizedBox(height: 16),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Include date-by-date list in WhatsApp bill'),
+              value: _includeDateWise,
+              onChanged: (v) => setState(() => _includeDateWise = v),
+            ),
+            const SizedBox(height: 6),
             if (_upiId.trim().isEmpty)
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
-                  color: Colors.orange.shade50,
+                  color: Colors.orange.withOpacity(0.15),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.orange.shade200),
+                  border: Border.all(color: Colors.orange),
                 ),
                 child: Column(
                   children: [
                     const Icon(Icons.qr_code_2, size: 48, color: Colors.orange),
                     const SizedBox(height: 8),
                     const Text(
-                      'Enter your UPI ID to generate a dynamic payment QR code.',
+                      'Enter your UPI ID in Settings to generate the exact-amount QR code.',
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 12),
                     FilledButton(
                       onPressed: () async {
-                        final saved = await showUpiSettingsDialog(context);
-                        if (saved) await _loadSettings();
+                        await Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                        );
+                        await _loadSettings();
                       },
-                      child: const Text('Enter My UPI ID'),
+                      child: const Text('Open Settings'),
                     ),
                   ],
                 ),
@@ -1351,93 +2611,79 @@ class _BillQrSheetState extends State<BillQrSheet> {
                 key: _qrCardKey,
                 child: Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.green.shade200, width: 2),
+                    border: Border.all(color: const Color(0xFF2E7D32), width: 2),
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
                         _dairyName,
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF1B5E20),
-                        ),
+                        style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: Color(0xFF1B5E20)),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${widget.summary.customer.name} • ${widget.monthLabel}',
+                        style: const TextStyle(fontSize: 13, color: Colors.black87),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Rs. ${amount.toStringAsFixed(2)}',
+                        style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: Colors.black),
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${widget.summary.customer.name} • ${widget.monthLabel}',
-                        style: const TextStyle(fontSize: 14, color: Colors.black87),
+                        '${widget.summary.daysDelivered} entries • ${formatMilkQty(widget.summary.totalLiters)} delivered',
+                        style: const TextStyle(fontSize: 12, color: Colors.black54),
                       ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Rs. ${amount.toStringAsFixed(2)}',
-                        style: const TextStyle(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.black,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       QrImageView(
                         data: upiUri,
                         version: QrVersions.auto,
-                        size: 210,
+                        size: 205,
                         backgroundColor: Colors.white,
                       ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'UPI ID: $_upiId',
-                        style: const TextStyle(fontSize: 13, color: Colors.black54),
-                      ),
+                      const SizedBox(height: 6),
                       const Text(
                         'Scan with GPay, PhonePe, Paytm or any UPI app',
-                        style: TextStyle(fontSize: 11, color: Colors.grey),
+                        style: TextStyle(fontSize: 11, color: Colors.black54),
                       ),
                     ],
                   ),
                 ),
               ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: _sharing ? null : _shareQrToCustomer,
-                    icon: _sharing
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.share),
-                    label: const Text('Send QR Bill'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final message = DairyEngine.buildBillMessage(
-                      dairyName: _dairyName,
-                      customerName: widget.summary.customer.name,
-                      monthLabel: widget.monthLabel,
-                      totalLiters: widget.summary.totalLiters,
-                      amountDue: amount,
-                      upiId: _upiId,
+            const SizedBox(height: 12),
+            if (widget.summary.deliveries.isNotEmpty)
+              Card(
+                child: ExpansionTile(
+                  title: Text('Date-by-Date Breakdown (${widget.summary.daysDelivered})'),
+                  children: widget.summary.deliveries.map((d) {
+                    final parsed = DateTime.tryParse(d.date);
+                    final label = parsed != null ? DateFormat('dd MMM yyyy').format(parsed) : d.date;
+                    final shiftTag = d.shift == 'evening' ? 'PM' : 'AM';
+                    final amt = (d.liters * d.ratePerLiter).toStringAsFixed(0);
+                    return ListTile(
+                      dense: true,
+                      title: Text('$label ($shiftTag)'),
+                      subtitle: Text('${formatMilkQty(d.liters)} × Rs.${d.ratePerLiter.toStringAsFixed(0)}/L'),
+                      trailing: Text('Rs. $amt', style: const TextStyle(fontWeight: FontWeight.bold)),
                     );
-                    await DairyEngine.openWhatsAppTextBill(
-                      phone: widget.summary.customer.phone,
-                      message: message,
-                    );
-                  },
-                  icon: const Icon(Icons.chat),
-                  label: const Text('WhatsApp'),
+                  }).toList(),
                 ),
-              ],
+              ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _sharing ? null : _sendQrDirectlyToWhatsApp,
+                icon: _sharing
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.send),
+                label: const Text('Send QR & Breakdown to WhatsApp'),
+              ),
             ),
           ],
         ),
@@ -1454,7 +2700,7 @@ import 'package:intl/intl.dart';
 import '../../core/db/database_helper.dart';
 import '../../core/models/dairy_models.dart';
 import '../../core/services/settings_service.dart';
-import '../settings/settings_dialog.dart';
+import '../settings/settings_screen.dart';
 import 'bill_qr_sheet.dart';
 
 class BillingTab extends StatefulWidget {
@@ -1493,44 +2739,67 @@ class _BillingTabState extends State<BillingTab> {
 
   Future<void> _recordPaymentDialog(CustomerBillSummary summary) async {
     final ctrl = TextEditingController(text: summary.netDue.toStringAsFixed(0));
+    String mode = 'UPI';
     final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Record Payment - ${summary.customer.name}'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(
-            labelText: 'Amount Received (Rs.)',
-            prefixIcon: Icon(Icons.currency_rupee),
-          ),
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final amt = double.tryParse(ctrl.text.trim()) ?? 0.0;
-              if (amt <= 0) return;
-              await DatabaseHelper.instance.recordPayment(
-                PaymentEntry(
-                  customerId: summary.customer.id!,
-                  date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-                  amount: amt,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          title: Text('Record Payment - ${summary.customer.name}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctrl,
+                decoration: const InputDecoration(
+                  labelText: 'Amount Received (Rs.)',
+                  prefixIcon: Icon(Icons.currency_rupee),
                 ),
-              );
-              if (ctx.mounted) Navigator.of(ctx).pop(true);
-            },
-            child: const Text('Save Payment'),
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              ),
+              const SizedBox(height: 12),
+              const Text('Payment Mode', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  ChoiceChip(
+                    label: const Text('UPI'),
+                    selected: mode == 'UPI',
+                    onSelected: (_) => setModalState(() => mode = 'UPI'),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: const Text('Cash'),
+                    selected: mode == 'Cash',
+                    onSelected: (_) => setModalState(() => mode = 'Cash'),
+                  ),
+                ],
+              ),
+            ],
           ),
-        ],
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                final amt = double.tryParse(ctrl.text.trim()) ?? 0.0;
+                if (amt <= 0) return;
+                await DatabaseHelper.instance.recordPayment(
+                  PaymentEntry(
+                    customerId: summary.customer.id!,
+                    date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
+                    amount: amt,
+                    mode: mode,
+                  ),
+                );
+                if (ctx.mounted) Navigator.of(ctx).pop(true);
+              },
+              child: const Text('Save Payment'),
+            ),
+          ],
+        ),
       ),
     );
-    if (saved == true) {
-      await _loadBills();
-    }
+    if (saved == true) await _loadBills();
   }
 
   void _openQrSheet(CustomerBillSummary summary) {
@@ -1549,21 +2818,23 @@ class _BillingTabState extends State<BillingTab> {
       appBar: AppBar(
         title: const Text('Billing & UPI QR'),
         actions: [
-          TextButton.icon(
+          IconButton(
+            tooltip: 'Settings',
+            icon: const Icon(Icons.settings),
             onPressed: () async {
-              final changed = await showUpiSettingsDialog(context);
-              if (changed) await _loadBills();
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SettingsScreen()),
+              );
+              await _loadBills();
             },
-            icon: const Icon(Icons.qr_code_2),
-            label: Text(_upiId.isEmpty ? 'Set UPI' : 'UPI Set'),
           ),
         ],
       ),
       body: Column(
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.4),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.35),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -1572,22 +2843,15 @@ class _BillingTabState extends State<BillingTab> {
                     IconButton(
                       icon: const Icon(Icons.chevron_left),
                       onPressed: () {
-                        setState(() {
-                          _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month - 1);
-                        });
+                        setState(() => _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month - 1));
                         _loadBills();
                       },
                     ),
-                    Text(
-                      _monthLabel,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                    ),
+                    Text(_monthLabel, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     IconButton(
                       icon: const Icon(Icons.chevron_right),
                       onPressed: () {
-                        setState(() {
-                          _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month + 1);
-                        });
+                        setState(() => _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month + 1));
                         _loadBills();
                       },
                     ),
@@ -1596,11 +2860,8 @@ class _BillingTabState extends State<BillingTab> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    const Text('Total Due', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                    Text(
-                      'Rs. ${totalDue.toStringAsFixed(0)}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                    ),
+                    const Text('Total Due', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                    Text('Rs. ${totalDue.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   ],
                 ),
               ],
@@ -1608,15 +2869,17 @@ class _BillingTabState extends State<BillingTab> {
           ),
           if (_upiId.isEmpty)
             MaterialBanner(
-              content: const Text('Add your UPI ID to auto-generate exact amount QR bills.'),
+              content: const Text('Add your UPI ID in Settings to generate exact-amount QR bills.'),
               leading: const Icon(Icons.qr_code_scanner),
               actions: [
                 TextButton(
                   onPressed: () async {
-                    final changed = await showUpiSettingsDialog(context);
-                    if (changed) await _loadBills();
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                    );
+                    await _loadBills();
                   },
-                  child: const Text('ENTER UPI ID'),
+                  child: const Text('OPEN SETTINGS'),
                 ),
               ],
             ),
@@ -1640,27 +2903,21 @@ class _BillingTabState extends State<BillingTab> {
                                   Row(
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Text(
-                                        s.customer.name,
-                                        style: const TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
+                                      Text(s.customer.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                                       Text(
                                         'Rs. ${s.netDue.toStringAsFixed(0)}',
                                         style: TextStyle(
                                           fontSize: 18,
                                           fontWeight: FontWeight.bold,
-                                          color: s.netDue > 0 ? Colors.red.shade700 : Colors.green,
+                                          color: s.netDue > 0 ? Colors.redAccent : Theme.of(context).colorScheme.primary,
                                         ),
                                       ),
                                     ],
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    'Milk: ${s.totalLiters.toStringAsFixed(1)} L • Bill: Rs.${s.deliveryTotal.toStringAsFixed(0)} • Paid: Rs.${s.totalPaid.toStringAsFixed(0)}',
-                                    style: const TextStyle(color: Colors.grey, fontSize: 13),
+                                    '${s.daysDelivered} entries • ${formatMilkQty(s.totalLiters)} • Bill: Rs.${s.deliveryTotal.toStringAsFixed(0)} • Paid: Rs.${s.totalPaid.toStringAsFixed(0)}',
+                                    style: const TextStyle(color: Colors.grey, fontSize: 12),
                                   ),
                                   const SizedBox(height: 10),
                                   Row(
@@ -1694,14 +2951,17 @@ class _BillingTabState extends State<BillingTab> {
 }
 EOF
 
-echo "=== Writing lib/features/route/route_tab.dart ==="
+echo "=== Writing lib/features/route/route_tab.dart (OpenStreetMap + Separate Shifts) ==="
 cat << 'EOF' > lib/features/route/route_tab.dart
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/db/database_helper.dart';
 import '../../core/models/dairy_models.dart';
+import '../../core/services/settings_service.dart';
+import '../settings/settings_screen.dart';
 
 class RouteTab extends StatefulWidget {
   const RouteTab({super.key});
@@ -1711,9 +2971,11 @@ class RouteTab extends StatefulWidget {
 }
 
 class _RouteTabState extends State<RouteTab> {
+  final MapController _mapController = MapController();
+  String _activeShift = 'morning';
   List<Customer> _customers = [];
-  LatLng _center = const LatLng(17.3850, 78.4867);
-  GoogleMapController? _mapController;
+  LatLng _center = const LatLng(17.1489, 78.6470);
+  Customer? _selectedCustomer;
 
   @override
   void initState() {
@@ -1723,9 +2985,7 @@ class _RouteTabState extends State<RouteTab> {
 
   Future<void> _loadRoute() async {
     final customers = await DatabaseHelper.instance.getCustomers();
-    if (mounted) {
-      setState(() => _customers = customers);
-    }
+    if (mounted) setState(() => _customers = customers);
     try {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
@@ -1735,11 +2995,9 @@ class _RouteTabState extends State<RouteTab> {
         final pos = await Geolocator.getCurrentPosition();
         if (!mounted) return;
         setState(() => _center = LatLng(pos.latitude, pos.longitude));
-        _mapController?.animateCamera(CameraUpdate.newLatLngZoom(_center, 14));
+        _mapController.move(_center, 14);
       }
-    } catch (_) {
-      // Ignore location errors if GPS is disabled.
-    }
+    } catch (_) {}
   }
 
   Future<void> _pinCurrentLocation(Customer customer) async {
@@ -1756,7 +3014,7 @@ class _RouteTabState extends State<RouteTab> {
         await _loadRoute();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Saved GPS location for ${customer.name}')),
+            SnackBar(content: Text('Pinned GPS location for ${customer.name}')),
           );
         }
       }
@@ -1779,14 +3037,42 @@ class _RouteTabState extends State<RouteTab> {
 
   @override
   Widget build(BuildContext context) {
-    final markers = <Marker>{};
-    for (final c in _customers) {
+    final eveningEnabled = SettingsService.instance.eveningShiftEnabled.value;
+    if (!eveningEnabled && _activeShift == 'evening') {
+      _activeShift = 'morning';
+    }
+
+    final routeCustomers = _customers.where((c) => c.matchesShift(_activeShift) && !c.isPaused).toList();
+
+    final markers = <Marker>[];
+    for (final c in routeCustomers) {
       if (c.latitude != null && c.longitude != null) {
         markers.add(
           Marker(
-            markerId: MarkerId('c_${c.id}'),
-            position: LatLng(c.latitude!, c.longitude!),
-            infoWindow: InfoWindow(title: c.name, snippet: c.address),
+            point: LatLng(c.latitude!, c.longitude!),
+            width: 115,
+            height: 62,
+            child: GestureDetector(
+              onTap: () => setState(() => _selectedCustomer = c),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1B5E20),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${c.name.split(' ').first} • ${formatMilkQty(c.defaultLiters)}',
+                      style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const Icon(Icons.location_pin, color: Colors.red, size: 30),
+                ],
+              ),
+            ),
           ),
         );
       }
@@ -1794,52 +3080,107 @@ class _RouteTabState extends State<RouteTab> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Delivery Route'),
+        title: const Text('Delivery Route (OSM)'),
         actions: [
+          IconButton(tooltip: 'Center on My GPS', icon: const Icon(Icons.my_location), onPressed: _loadRoute),
           IconButton(
-            icon: const Icon(Icons.my_location),
-            onPressed: _loadRoute,
+            tooltip: 'Settings',
+            icon: const Icon(Icons.settings),
+            onPressed: () {
+              Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const SettingsScreen()))
+                  .then((_) => _loadRoute());
+            },
           ),
         ],
       ),
       body: Column(
         children: [
+          if (eveningEnabled)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Center(child: Text('Morning Route')),
+                      selected: _activeShift == 'morning',
+                      onSelected: (_) => setState(() {
+                        _activeShift = 'morning';
+                        _selectedCustomer = null;
+                      }),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Center(child: Text('Evening Route')),
+                      selected: _activeShift == 'evening',
+                      onSelected: (_) => setState(() {
+                        _activeShift = 'evening';
+                        _selectedCustomer = null;
+                      }),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           SizedBox(
-            height: 240,
-            child: GoogleMap(
-              initialCameraPosition: CameraPosition(target: _center, zoom: 13),
-              myLocationEnabled: true,
-              markers: markers,
-              onMapCreated: (ctrl) => _mapController = ctrl,
+            height: 250,
+            child: FlutterMap(
+              mapController: _mapController,
+              options: MapOptions(initialCenter: _center, initialZoom: 13.5),
+              children: [
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.milkmaster.milk_master',
+                ),
+                MarkerLayer(markers: markers),
+              ],
             ),
           ),
+          if (_selectedCustomer != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.5),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${_selectedCustomer!.name} • ${formatMilkQty(_selectedCustomer!.defaultLiters)} • ${_selectedCustomer!.address.isNotEmpty ? _selectedCustomer!.address : "No address"}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.directions, size: 20),
+                    onPressed: () => _navigateToCustomer(_selectedCustomer!),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
-            child: _customers.isEmpty
-                ? const Center(child: Text('No customers on route yet.'))
+            child: routeCustomers.isEmpty
+                ? const Center(child: Text('No active customers on this route.'))
                 : ListView.builder(
                     padding: const EdgeInsets.all(12),
-                    itemCount: _customers.length,
+                    itemCount: routeCustomers.length,
                     itemBuilder: (context, index) {
-                      final c = _customers[index];
+                      final c = routeCustomers[index];
                       return Card(
                         child: ListTile(
-                          title: Text(c.name),
-                          subtitle: Text(
-                            c.address.isNotEmpty ? c.address : 'Tap pin icon to save GPS location',
-                          ),
+                          title: Text('${c.name} (${formatMilkQty(c.defaultLiters)})'),
+                          subtitle: Text(c.address.isNotEmpty ? c.address : 'Tap pin icon to save GPS location'),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               IconButton(
                                 tooltip: 'Save Current GPS',
-                                icon: Icon(
-                                  Icons.add_location_alt,
-                                  color: c.latitude != null ? Colors.green : Colors.grey,
-                                ),
+                                icon: Icon(Icons.add_location_alt, color: c.latitude != null ? Colors.green : Colors.grey),
                                 onPressed: () => _pinCurrentLocation(c),
                               ),
                               IconButton(
-                                tooltip: 'Open in Google Maps',
+                                tooltip: 'Navigate in Google Maps',
                                 icon: const Icon(Icons.directions, color: Colors.blue),
                                 onPressed: () => _navigateToCustomer(c),
                               ),
@@ -1862,7 +3203,10 @@ cat << 'EOF' > lib/features/lock/lock_tab.dart
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/db/database_helper.dart';
+import '../../core/models/dairy_models.dart';
 import '../../core/services/notification_service.dart';
+import '../../core/services/settings_service.dart';
+import '../settings/settings_screen.dart';
 
 class LockTab extends StatefulWidget {
   const LockTab({super.key});
@@ -1877,6 +3221,7 @@ class _LockTabState extends State<LockTab> {
   double _totalLiters = 0;
   double _totalAmount = 0;
   int _deliveredCount = 0;
+  String _lastNote = '';
 
   @override
   void initState() {
@@ -1887,6 +3232,7 @@ class _LockTabState extends State<LockTab> {
   Future<void> _loadStatus() async {
     final locked = await DatabaseHelper.instance.isDayLocked(_todayKey);
     final entries = await DatabaseHelper.instance.getDeliveriesForDate(_todayKey);
+    final noteInfo = await SettingsService.instance.getLastNotificationNote();
     double liters = 0;
     double amount = 0;
     int count = 0;
@@ -1903,6 +3249,7 @@ class _LockTabState extends State<LockTab> {
       _totalLiters = liters;
       _totalAmount = amount;
       _deliveredCount = count;
+      _lastNote = noteInfo['note'] ?? '';
     });
   }
 
@@ -1926,22 +3273,30 @@ class _LockTabState extends State<LockTab> {
         title: const Text('10PM Daily Lock'),
         actions: [
           IconButton(
-            tooltip: 'Test 9:30 PM Reminder Notification',
+            tooltip: 'Test Interactive Notification',
             icon: const Icon(Icons.notifications_active),
             onPressed: () async {
               await NotificationService.instance.showTestReminder();
-              await NotificationService.instance.scheduleDaily930PmReminder();
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Test notification sent & 9:30 PM daily reminder scheduled!')),
+                  const SnackBar(content: Text('Test notification sent! Pull down shade to enter details.')),
                 );
               }
+            },
+          ),
+          IconButton(
+            tooltip: 'Settings',
+            icon: const Icon(Icons.settings),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SettingsScreen()),
+              );
             },
           ),
         ],
       ),
       body: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1950,17 +3305,13 @@ class _LockTabState extends State<LockTab> {
                 padding: const EdgeInsets.all(20),
                 child: Column(
                   children: [
-                    Icon(
-                      _locked ? Icons.lock : Icons.lock_open,
-                      size: 56,
-                      color: _locked ? Colors.green : Colors.orange,
-                    ),
+                    Icon(_locked ? Icons.lock : Icons.lock_open, size: 56, color: _locked ? Colors.green : Colors.orange),
                     const SizedBox(height: 12),
                     Text(
                       _locked ? 'Today\'s Register is LOCKED' : 'Today\'s Register is OPEN',
                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Text('Date: $_todayKey'),
                     const SizedBox(height: 16),
                     Row(
@@ -1975,7 +3326,7 @@ class _LockTabState extends State<LockTab> {
                         Column(
                           children: [
                             const Text('Total Milk', style: TextStyle(color: Colors.grey)),
-                            Text('${_totalLiters.toStringAsFixed(1)} L', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                            Text(formatMilkQty(_totalLiters), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
                           ],
                         ),
                         Column(
@@ -1990,20 +3341,30 @@ class _LockTabState extends State<LockTab> {
                 ),
               ),
             ),
-            const SizedBox(height: 20),
+            if (_lastNote.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.note_alt_outlined),
+                  title: const Text('Last Note from Notification'),
+                  subtitle: Text(_lastNote),
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: _toggleLock,
               icon: Icon(_locked ? Icons.lock_open : Icons.lock),
               label: Text(_locked ? 'Unlock Today\'s Register' : 'Lock Today\'s Register Now'),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: () async {
                 await NotificationService.instance.showTestReminder();
                 await NotificationService.instance.scheduleDaily930PmReminder();
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('9:30 PM reminder tested & scheduled')),
+                    const SnackBar(content: Text('9:30 PM interactive reminder enabled!')),
                   );
                 }
               },
@@ -2018,18 +3379,222 @@ class _LockTabState extends State<LockTab> {
 }
 EOF
 
+
+echo "=== Writing lib/features/earnings/earnings_tab.dart ==="
+cat << 'EOF' > lib/features/earnings/earnings_tab.dart
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import '../../core/db/database_helper.dart';
+import '../../core/models/dairy_models.dart';
+import '../settings/settings_screen.dart';
+
+class EarningsTab extends StatefulWidget {
+  const EarningsTab({super.key});
+
+  @override
+  State<EarningsTab> createState() => _EarningsTabState();
+}
+
+class _EarningsTabState extends State<EarningsTab> {
+  DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
+  Map<String, dynamic>? _data;
+  bool _loading = true;
+
+  String get _yearMonth => DateFormat('yyyy-MM').format(_selectedMonth);
+  String get _monthLabel => DateFormat('MMMM yyyy').format(_selectedMonth);
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final result = await DatabaseHelper.instance.getMonthlyEarnings(_yearMonth);
+    if (!mounted) return;
+    setState(() {
+      _data = result;
+      _loading = false;
+    });
+  }
+
+  Widget _statCard(String label, String value, IconData icon, Color color) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 18, color: color),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _data;
+    final totalCollected = (data?['totalCollected'] as double?) ?? 0.0;
+    final cashCollected = (data?['cashCollected'] as double?) ?? 0.0;
+    final upiCollected = (data?['upiCollected'] as double?) ?? 0.0;
+    final totalBilled = (data?['totalBilled'] as double?) ?? 0.0;
+    final totalPending = (data?['totalPending'] as double?) ?? 0.0;
+    final totalLiters = (data?['totalLiters'] as double?) ?? 0.0;
+    final recentPayments = (data?['recentPayments'] as List<Map<String, dynamic>>?) ?? [];
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Monthly Earnings'),
+        actions: [
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+          IconButton(
+            tooltip: 'Settings',
+            icon: const Icon(Icons.settings),
+            onPressed: () {
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
+            },
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.35),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.chevron_left),
+                  onPressed: () {
+                    setState(() => _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month - 1));
+                    _load();
+                  },
+                ),
+                Text(_monthLabel, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                IconButton(
+                  icon: const Icon(Icons.chevron_right),
+                  onPressed: () {
+                    setState(() => _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month + 1));
+                    _load();
+                  },
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : ListView(
+                    padding: const EdgeInsets.all(12),
+                    children: [
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(18),
+                          child: Column(
+                            children: [
+                              const Text('Total Collected This Month', style: TextStyle(color: Colors.grey)),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Rs. ${totalCollected.toStringAsFixed(0)}',
+                                style: TextStyle(
+                                  fontSize: 32,
+                                  fontWeight: FontWeight.w800,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text('Milk Delivered: ${formatMilkQty(totalLiters)} • Billed: Rs. ${totalBilled.toStringAsFixed(0)}'),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(child: _statCard('UPI Collected', 'Rs. ${upiCollected.toStringAsFixed(0)}', Icons.qr_code_2, Colors.green)),
+                          const SizedBox(width: 8),
+                          Expanded(child: _statCard('Cash Collected', 'Rs. ${cashCollected.toStringAsFixed(0)}', Icons.payments_outlined, Colors.teal)),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(child: _statCard('Total Billed', 'Rs. ${totalBilled.toStringAsFixed(0)}', Icons.receipt_long, Colors.blueGrey)),
+                          const SizedBox(width: 8),
+                          Expanded(child: _statCard('Pending Due', 'Rs. ${totalPending.toStringAsFixed(0)}', Icons.pending_actions, Colors.redAccent)),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                        child: Text('Payments Received', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                      ),
+                      if (recentPayments.isEmpty)
+                        const Card(
+                          child: Padding(
+                            padding: EdgeInsets.all(20),
+                            child: Center(child: Text('No payments recorded for this month yet.')),
+                          ),
+                        )
+                      else
+                        ...recentPayments.map((p) {
+                          final mode = (p['mode'] as String).toUpperCase();
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            child: ListTile(
+                              leading: CircleAvatar(
+                                child: Icon(mode == 'CASH' ? Icons.payments : Icons.qr_code_2, size: 18),
+                              ),
+                              title: Text(p['customerName'] as String),
+                              subtitle: Text('${p['date']} • $mode'),
+                              trailing: Text(
+                                '+Rs. ${(p['amount'] as double).toStringAsFixed(0)}',
+                                style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green, fontSize: 15),
+                              ),
+                            ),
+                          );
+                        }),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+EOF
+
 echo "=== Writing lib/main.dart ==="
 cat << 'EOF' > lib/main.dart
 import 'package:flutter/material.dart';
 import 'core/services/notification_service.dart';
+import 'core/services/proximity_monitor.dart';
+import 'core/services/settings_service.dart';
+import 'core/theme/app_theme.dart';
 import 'features/billing/billing_tab.dart';
 import 'features/deliveries/deliveries_tab.dart';
+import 'features/earnings/earnings_tab.dart';
 import 'features/lock/lock_tab.dart';
 import 'features/route/route_tab.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SettingsService.instance.loadAll();
   await NotificationService.instance.init();
+  await ProximityMonitor.instance.start();
   runApp(const MilkMasterApp());
 }
 
@@ -2038,14 +3603,18 @@ class MilkMasterApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Milk Master',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1B5E20)),
-        useMaterial3: true,
-      ),
-      home: const HomeShell(),
+    return ValueListenableBuilder<bool>(
+      valueListenable: SettingsService.instance.isDarkMode,
+      builder: (context, isDark, _) {
+        return MaterialApp(
+          title: 'Milk Master',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.darkAmoled(),
+          themeMode: isDark ? ThemeMode.dark : ThemeMode.light,
+          home: const HomeShell(),
+        );
+      },
     );
   }
 }
@@ -2063,6 +3632,7 @@ class _HomeShellState extends State<HomeShell> {
   final List<Widget> _tabs = const [
     DeliveriesTab(),
     BillingTab(),
+    EarningsTab(),
     RouteTab(),
     LockTab(),
   ];
@@ -2083,7 +3653,12 @@ class _HomeShellState extends State<HomeShell> {
           NavigationDestination(
             icon: Icon(Icons.qr_code_2_outlined),
             selectedIcon: Icon(Icons.qr_code_2),
-            label: 'Billing & QR',
+            label: 'Billing',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.account_balance_wallet_outlined),
+            selectedIcon: Icon(Icons.account_balance_wallet),
+            label: 'Earnings',
           ),
           NavigationDestination(
             icon: Icon(Icons.map_outlined),
@@ -2102,12 +3677,99 @@ class _HomeShellState extends State<HomeShell> {
 }
 EOF
 
-echo "=== Patching AndroidManifest.xml and Gradle for minSdk 23 + desugaring ==="
+echo "=== Writing Android FileProvider XML and Native Direct WhatsApp Share Channel ==="
+cat << 'EOF' > android/app/src/main/res/xml/file_paths.xml
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="cache" path="." />
+    <external-cache-path name="external_cache" path="." />
+    <files-path name="files" path="." />
+</paths>
+EOF
+
+mkdir -p android/app/src/main/kotlin/com/milkmaster/milk_master
+cat << 'EOF' > android/app/src/main/kotlin/com/milkmaster/milk_master/MainActivity.kt
+package com.milkmaster.milk_master
+
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.content.FileProvider
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+
+class MainActivity : FlutterActivity() {
+    private val CHANNEL = "com.milkmaster/whatsapp"
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method == "sendImageToWhatsApp") {
+                val path = call.argument<String>("path")
+                val caption = call.argument<String>("caption") ?: ""
+                val phone = call.argument<String>("phone") ?: ""
+                if (path.isNullOrBlank()) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                val file = File(path)
+                if (!file.exists()) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                try {
+                    val pkg = when {
+                        isInstalled("com.whatsapp") -> "com.whatsapp"
+                        isInstalled("com.whatsapp.w4b") -> "com.whatsapp.w4b"
+                        else -> null
+                    }
+                    if (pkg == null) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    val uri = FileProvider.getUriForFile(
+                        this,
+                        "${applicationContext.packageName}.fileprovider",
+                        file
+                    )
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_TEXT, caption)
+                        setPackage(pkg)
+                        if (phone.isNotBlank()) {
+                            putExtra("jid", "$phone@s.whatsapp.net")
+                        }
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(intent)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.success(false)
+                }
+            } else {
+                result.notImplemented()
+            }
+        }
+    }
+
+    private fun isInstalled(packageName: String): Boolean {
+        return try {
+            packageManager.getPackageInfo(packageName, PackageManager.GET_ACTIVITIES)
+            true
+        } catch (e: PackageManager.NameNotFoundException) {
+            false
+        }
+    }
+}
+EOF
+
+echo "=== Patching AndroidManifest.xml and Gradle for minSdk 23 + FileProvider + desugaring ==="
 python3 - << 'PYEOF'
 from pathlib import Path
 import re
 
-# 1. Patch AndroidManifest.xml
 manifest_path = Path("android/app/src/main/AndroidManifest.xml")
 manifest = manifest_path.read_text(encoding="utf-8")
 
@@ -2121,13 +3783,29 @@ for p in perms:
     if p not in manifest:
         manifest = manifest.replace("<application", f"    {p}\n    <application", 1)
 
-maps_meta = '<meta-data android:name="com.google.android.geo.API_KEY" android:value="YOUR_GOOGLE_MAPS_API_KEY"/>'
-if "com.google.android.geo.API_KEY" not in manifest:
-    manifest = manifest.replace("</application>", f"        {maps_meta}\n    </application>", 1)
+if "com.whatsapp" not in manifest:
+    queries_block = """    <queries>
+        <package android:name="com.whatsapp"/>
+        <package android:name="com.whatsapp.w4b"/>
+    </queries>
+    <application"""
+    manifest = manifest.replace("<application", queries_block, 1)
+
+if "androidx.core.content.FileProvider" not in manifest:
+    provider_block = """        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>"""
+    manifest = manifest.replace("</application>", provider_block, 1)
 
 manifest_path.write_text(manifest, encoding="utf-8")
 
-# 2. Patch android/app/build.gradle or build.gradle.kts
 groovy_gradle = Path("android/app/build.gradle")
 kts_gradle = Path("android/app/build.gradle.kts")
 
