@@ -10,9 +10,9 @@ cd "$APP_NAME"
 echo "=== Writing pubspec.yaml ==="
 cat << 'EOF' > pubspec.yaml
 name: milk_master
-description: Milk Master v1.1 - Dairy delivery, shifts, pause confirm, cow moo proximity alert, OpenStreetMap, and direct WhatsApp UPI QR billing.
+description: Milk Master v1.2 - Dairy delivery, shifts, pause confirm, cow moo proximity alert, OpenStreetMap, and direct WhatsApp UPI QR billing.
 publish_to: 'none'
-version: 1.1.0+2
+version: 1.2.0+3
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -2951,11 +2951,12 @@ class _BillingTabState extends State<BillingTab> {
 }
 EOF
 
-echo "=== Writing lib/features/route/route_tab.dart (OpenStreetMap + Separate Shifts) ==="
+echo "=== Writing lib/features/route/route_tab.dart (Shortest-Path Optimizer + Multi-Stop Google Maps) ==="
 cat << 'EOF' > lib/features/route/route_tab.dart
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/db/database_helper.dart';
@@ -2973,9 +2974,15 @@ class RouteTab extends StatefulWidget {
 class _RouteTabState extends State<RouteTab> {
   final MapController _mapController = MapController();
   String _activeShift = 'morning';
-  List<Customer> _customers = [];
+  String _travelMode = 'two_wheeler'; // 'two_wheeler' or 'walking'
+  bool _onlyUndelivered = true;
+  List<Customer> _allCustomers = [];
+  Map<int, DeliveryEntry> _todayDeliveries = {};
   LatLng _center = const LatLng(17.1489, 78.6470);
+  LatLng? _currentGps;
   Customer? _selectedCustomer;
+
+  String get _todayKey => DateFormat('yyyy-MM-dd').format(DateTime.now());
 
   @override
   void initState() {
@@ -2985,7 +2992,13 @@ class _RouteTabState extends State<RouteTab> {
 
   Future<void> _loadRoute() async {
     final customers = await DatabaseHelper.instance.getCustomers();
-    if (mounted) setState(() => _customers = customers);
+    final deliveries = await DatabaseHelper.instance.getDeliveriesForDate(_todayKey, shift: _activeShift);
+    if (mounted) {
+      setState(() {
+        _allCustomers = customers;
+        _todayDeliveries = deliveries;
+      });
+    }
     try {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
@@ -2994,10 +3007,128 @@ class _RouteTabState extends State<RouteTab> {
       if (perm == LocationPermission.always || perm == LocationPermission.whileInUse) {
         final pos = await Geolocator.getCurrentPosition();
         if (!mounted) return;
-        setState(() => _center = LatLng(pos.latitude, pos.longitude));
-        _mapController.move(_center, 14);
+        final gps = LatLng(pos.latitude, pos.longitude);
+        setState(() {
+          _currentGps = gps;
+          _center = gps;
+        });
+        _mapController.move(gps, 14);
       }
     } catch (_) {}
+  }
+
+  /// Shortest-path optimizer: Nearest-Neighbor followed by 2-Opt local search.
+  /// Minimizes total distance across all 15-20+ daily stops in milliseconds.
+  List<Customer> _optimizeRouteOrder(List<Customer> stops, LatLng start) {
+    if (stops.length <= 2) return List<Customer>.from(stops);
+
+    double dist(double lat1, double lng1, double lat2, double lng2) {
+      return Geolocator.distanceBetween(lat1, lng1, lat2, lng2);
+    }
+
+    // 1. Nearest-neighbor initial tour
+    final remaining = List<Customer>.from(stops);
+    final tour = <Customer>[];
+    double curLat = start.latitude;
+    double curLng = start.longitude;
+
+    while (remaining.isNotEmpty) {
+      int bestIdx = 0;
+      double bestDist = double.infinity;
+      for (int i = 0; i < remaining.length; i++) {
+        final c = remaining[i];
+        final d = dist(curLat, curLng, c.latitude!, c.longitude!);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      final next = remaining.removeAt(bestIdx);
+      tour.add(next);
+      curLat = next.latitude!;
+      curLng = next.longitude!;
+    }
+
+    // 2. 2-Opt refinement (keeps start fixed at user's live GPS)
+    double tourLength(List<Customer> order) {
+      double total = dist(start.latitude, start.longitude, order.first.latitude!, order.first.longitude!);
+      for (int i = 0; i < order.length - 1; i++) {
+        total += dist(order[i].latitude!, order[i].longitude!, order[i + 1].latitude!, order[i + 1].longitude!);
+      }
+      return total;
+    }
+
+    bool improved = true;
+    int passes = 0;
+    while (improved && passes < 40) {
+      improved = false;
+      passes++;
+      double currentBest = tourLength(tour);
+      for (int i = 0; i < tour.length - 1; i++) {
+        for (int j = i + 1; j < tour.length; j++) {
+          final candidate = List<Customer>.from(tour);
+          int left = i, right = j;
+          while (left < right) {
+            final tmp = candidate[left];
+            candidate[left] = candidate[right];
+            candidate[right] = tmp;
+            left++;
+            right--;
+          }
+          final candLen = tourLength(candidate);
+          if (candLen + 1.0 < currentBest) {
+            tour
+              ..clear()
+              ..addAll(candidate);
+            currentBest = candLen;
+            improved = true;
+          }
+        }
+      }
+    }
+
+    return tour;
+  }
+
+  double _calculateTotalDistanceMeters(List<Customer> ordered, LatLng start) {
+    if (ordered.isEmpty) return 0.0;
+    double total = Geolocator.distanceBetween(
+      start.latitude,
+      start.longitude,
+      ordered.first.latitude!,
+      ordered.first.longitude!,
+    );
+    for (int i = 0; i < ordered.length - 1; i++) {
+      total += Geolocator.distanceBetween(
+        ordered[i].latitude!,
+        ordered[i].longitude!,
+        ordered[i + 1].latitude!,
+        ordered[i + 1].longitude!,
+      );
+    }
+    return total;
+  }
+
+  /// Launches Google Maps multi-stop Directions URL for a batch (up to 10 stops: 9 waypoints + destination).
+  Future<void> _launchGoogleMapsBatch(List<Customer> batch, LatLng origin) async {
+    if (batch.isEmpty) return;
+    final dest = batch.last;
+    final waypoints = batch.length > 1
+        ? batch.sublist(0, batch.length - 1).map((c) => '${c.latitude},${c.longitude}').join('|')
+        : '';
+
+    final originStr = '${origin.latitude},${origin.longitude}';
+    final destStr = '${dest.latitude},${dest.longitude}';
+
+    final buffer = StringBuffer(
+      'https://www.google.com/maps/dir/?api=1&origin=$originStr&destination=$destStr&travelmode=$_travelMode',
+    );
+    if (waypoints.isNotEmpty) {
+      buffer.write('&waypoints=${Uri.encodeComponent(waypoints)}');
+    }
+
+    final uri = Uri.parse(buffer.toString());
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   Future<void> _pinCurrentLocation(Customer customer) async {
@@ -3042,47 +3173,100 @@ class _RouteTabState extends State<RouteTab> {
       _activeShift = 'morning';
     }
 
-    final routeCustomers = _customers.where((c) => c.matchesShift(_activeShift) && !c.isPaused).toList();
+    final shiftActive = _allCustomers.where((c) {
+      if (c.isPaused) return false;
+      if (!c.matchesShift(_activeShift)) return false;
+      if (_onlyUndelivered) {
+        final e = _todayDeliveries[c.id];
+        if (e != null && e.delivered) return false;
+      }
+      return true;
+    }).toList();
 
-    final markers = <Marker>[];
-    for (final c in routeCustomers) {
-      if (c.latitude != null && c.longitude != null) {
-        markers.add(
-          Marker(
-            point: LatLng(c.latitude!, c.longitude!),
-            width: 115,
-            height: 62,
-            child: GestureDetector(
-              onTap: () => setState(() => _selectedCustomer = c),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1B5E20),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      '${c.name.split(' ').first} • ${formatMilkQty(c.defaultLiters)}',
-                      style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  const Icon(Icons.location_pin, color: Colors.red, size: 30),
-                ],
-              ),
-            ),
-          ),
-        );
+    final pinnedStops = shiftActive.where((c) => c.latitude != null && c.longitude != null).toList();
+    final unpinnedStops = shiftActive.where((c) => c.latitude == null || c.longitude == null).toList();
+    final startPoint = _currentGps ?? _center;
+    final optimizedStops = _optimizeRouteOrder(pinnedStops, startPoint);
+    final totalMeters = _calculateTotalDistanceMeters(optimizedStops, startPoint);
+    final totalKm = totalMeters / 1000.0;
+    final speedKmh = _travelMode == 'walking' ? 4.5 : 22.0;
+    final estRideMin = (totalKm / speedKmh * 60).round();
+    final estDropMin = optimizedStops.length; // ~1 min per delivery stop
+    final estTotalMin = estRideMin + estDropMin;
+
+    // Split into Google Maps batches of 10 stops max (Google Maps mobile URL limit: 9 waypoints + 1 dest)
+    final batches = <List<Customer>>[];
+    for (int i = 0; i < optimizedStops.length; i += 10) {
+      final end = (i + 10 < optimizedStops.length) ? i + 10 : optimizedStops.length;
+      batches.add(optimizedStops.sublist(i, end));
+    }
+
+    // Build numbered markers + polyline
+    final polylinePoints = <LatLng>[];
+    if (optimizedStops.isNotEmpty) {
+      polylinePoints.add(startPoint);
+      for (final c in optimizedStops) {
+        polylinePoints.add(LatLng(c.latitude!, c.longitude!));
       }
     }
 
+    final markers = <Marker>[];
+    for (int i = 0; i < optimizedStops.length; i++) {
+      final c = optimizedStops[i];
+      markers.add(
+        Marker(
+          point: LatLng(c.latitude!, c.longitude!),
+          width: 118,
+          height: 60,
+          child: GestureDetector(
+            onTap: () => setState(() => _selectedCustomer = c),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1B5E20),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '#${i + 1} ${c.name.split(' ').first} • ${formatMilkQty(c.defaultLiters)}',
+                    style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const Icon(Icons.location_pin, color: Colors.red, size: 28),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (_currentGps != null) {
+      markers.add(
+        Marker(
+          point: _currentGps!,
+          width: 28,
+          height: 28,
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.blue,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 3),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final displayList = [...optimizedStops, ...unpinnedStops];
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Delivery Route (OSM)'),
+        title: const Text('Fastest Route (OSM)'),
         actions: [
-          IconButton(tooltip: 'Center on My GPS', icon: const Icon(Icons.my_location), onPressed: _loadRoute),
+          IconButton(tooltip: 'Recalculate from GPS', icon: const Icon(Icons.my_location), onPressed: _loadRoute),
           IconButton(
             tooltip: 'Settings',
             icon: const Icon(Icons.settings),
@@ -3098,17 +3282,20 @@ class _RouteTabState extends State<RouteTab> {
         children: [
           if (eveningEnabled)
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
               child: Row(
                 children: [
                   Expanded(
                     child: ChoiceChip(
                       label: const Center(child: Text('Morning Route')),
                       selected: _activeShift == 'morning',
-                      onSelected: (_) => setState(() {
-                        _activeShift = 'morning';
-                        _selectedCustomer = null;
-                      }),
+                      onSelected: (_) {
+                        setState(() {
+                          _activeShift = 'morning';
+                          _selectedCustomer = null;
+                        });
+                        _loadRoute();
+                      },
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -3116,17 +3303,58 @@ class _RouteTabState extends State<RouteTab> {
                     child: ChoiceChip(
                       label: const Center(child: Text('Evening Route')),
                       selected: _activeShift == 'evening',
-                      onSelected: (_) => setState(() {
-                        _activeShift = 'evening';
-                        _selectedCustomer = null;
-                      }),
+                      onSelected: (_) {
+                        setState(() {
+                          _activeShift = 'evening';
+                          _selectedCustomer = null;
+                        });
+                        _loadRoute();
+                      },
                     ),
                   ),
                 ],
               ),
             ),
+          // Travel mode + Today's Undelivered filter + Distance/ETA summary
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+            child: Row(
+              children: [
+                ChoiceChip(
+                  label: const Text('Bike'),
+                  selected: _travelMode == 'two_wheeler',
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => setState(() => _travelMode = 'two_wheeler'),
+                ),
+                const SizedBox(width: 6),
+                ChoiceChip(
+                  label: const Text('Walk'),
+                  selected: _travelMode == 'walking',
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => setState(() => _travelMode = 'walking'),
+                ),
+                const SizedBox(width: 6),
+                FilterChip(
+                  label: const Text('Remaining'),
+                  selected: _onlyUndelivered,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (v) => setState(() => _onlyUndelivered = v),
+                ),
+                const Spacer(),
+                if (optimizedStops.isNotEmpty)
+                  Text(
+                    '${totalKm.toStringAsFixed(1)} km • ~$estTotalMin min',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+              ],
+            ),
+          ),
           SizedBox(
-            height: 250,
+            height: 230,
             child: FlutterMap(
               mapController: _mapController,
               options: MapOptions(initialCenter: _center, initialZoom: 13.5),
@@ -3135,14 +3363,54 @@ class _RouteTabState extends State<RouteTab> {
                   urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                   userAgentPackageName: 'com.milkmaster.milk_master',
                 ),
+                if (polylinePoints.length >= 2)
+                  PolylineLayer(
+                    polylines: [
+                      Polyline(
+                        points: polylinePoints,
+                        color: const Color(0xFF2E7D32),
+                        strokeWidth: 4.5,
+                      ),
+                    ],
+                  ),
                 MarkerLayer(markers: markers),
               ],
             ),
           ),
+          // Unified multi-stop Google Maps launch bar (handles 15-20+ stops cleanly!)
+          if (batches.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              child: batches.length == 1
+                  ? SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: () => _launchGoogleMapsBatch(batches[0], startPoint),
+                        icon: const Icon(Icons.navigation),
+                        label: Text('Start Fastest Route (${optimizedStops.length} stops)'),
+                      ),
+                    )
+                  : Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: List.generate(batches.length, (idx) {
+                        final startNum = idx * 10 + 1;
+                        final endNum = startNum + batches[idx].length - 1;
+                        final batchOrigin = idx == 0
+                            ? startPoint
+                            : LatLng(batches[idx - 1].last.latitude!, batches[idx - 1].last.longitude!);
+                        return FilledButton.icon(
+                          onPressed: () => _launchGoogleMapsBatch(batches[idx], batchOrigin),
+                          icon: const Icon(Icons.navigation, size: 18),
+                          label: Text('Part ${idx + 1}: #$startNum–#$endNum'),
+                        );
+                      }),
+                    ),
+            ),
           if (_selectedCustomer != null)
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.5),
               child: Row(
                 children: [
@@ -3160,27 +3428,38 @@ class _RouteTabState extends State<RouteTab> {
               ),
             ),
           Expanded(
-            child: routeCustomers.isEmpty
-                ? const Center(child: Text('No active customers on this route.'))
+            child: displayList.isEmpty
+                ? const Center(child: Text('All deliveries complete or no active customers!'))
                 : ListView.builder(
                     padding: const EdgeInsets.all(12),
-                    itemCount: routeCustomers.length,
+                    itemCount: displayList.length,
                     itemBuilder: (context, index) {
-                      final c = routeCustomers[index];
+                      final c = displayList[index];
+                      final isPinned = c.latitude != null && c.longitude != null;
+                      final stopNum = isPinned ? optimizedStops.indexOf(c) + 1 : null;
                       return Card(
                         child: ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: isPinned ? const Color(0xFF1B5E20) : Colors.grey.shade400,
+                            foregroundColor: Colors.white,
+                            child: Text(stopNum != null ? '$stopNum' : '?'),
+                          ),
                           title: Text('${c.name} (${formatMilkQty(c.defaultLiters)})'),
-                          subtitle: Text(c.address.isNotEmpty ? c.address : 'Tap pin icon to save GPS location'),
+                          subtitle: Text(
+                            isPinned
+                                ? (c.address.isNotEmpty ? c.address : 'Pinned stop #$stopNum')
+                                : 'Unpinned — tap pin icon at their house',
+                          ),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               IconButton(
                                 tooltip: 'Save Current GPS',
-                                icon: Icon(Icons.add_location_alt, color: c.latitude != null ? Colors.green : Colors.grey),
+                                icon: Icon(Icons.add_location_alt, color: isPinned ? Colors.green : Colors.grey),
                                 onPressed: () => _pinCurrentLocation(c),
                               ),
                               IconButton(
-                                tooltip: 'Navigate in Google Maps',
+                                tooltip: 'Open stop in Google Maps',
                                 icon: const Icon(Icons.directions, color: Colors.blue),
                                 onPressed: () => _navigateToCustomer(c),
                               ),
