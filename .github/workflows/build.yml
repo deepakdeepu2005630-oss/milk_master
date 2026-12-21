@@ -17,6 +17,31 @@ jobs:
         with:
           flutter-version: '3.27.4'
           channel: stable
+      - name: Configure Google Maven Central mirror (fixes HTTP 429)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'INITEOF' > ~/.gradle/init.d/maven-mirror.gradle
+          allprojects {
+              repositories {
+                  all { ArtifactRepository repo ->
+                      if (repo instanceof MavenArtifactRepository) {
+                          def url = repo.url.toString()
+                          if (url.startsWith('https://repo.maven.apache.org/maven2') || url.startsWith('https://repo1.maven.org/maven2')) {
+                              repo.setUrl('https://maven-central.storage-download.googleapis.com/maven2/')
+                          }
+                      }
+                  }
+              }
+          }
+          INITEOF
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('milk_master_setup.txt') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
       - run: |
           bash milk_master_setup.txt
           cd milk_master
