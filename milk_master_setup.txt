@@ -1,0 +1,2165 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_NAME="milk_master"
+echo "=== Creating Flutter project: $APP_NAME ==="
+rm -rf "$APP_NAME"
+flutter create --org com.milkmaster --platforms=android "$APP_NAME"
+cd "$APP_NAME"
+
+echo "=== Writing pubspec.yaml ==="
+cat << 'EOF' > pubspec.yaml
+name: milk_master
+description: Milk Master - Dairy delivery, 10PM lock, route map, and UPI QR billing app.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  sqflite: ^2.4.1
+  path: ^1.9.0
+  path_provider: ^2.1.5
+  shared_preferences: ^2.3.3
+  intl: ^0.19.0
+  qr_flutter: ^4.1.0
+  share_plus: ^10.1.2
+  url_launcher: ^6.3.1
+  google_maps_flutter: ^2.9.0
+  geolocator: ^13.0.1
+  flutter_local_notifications: ^17.2.3
+  timezone: ^0.9.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+EOF
+
+echo "=== Creating directory structure ==="
+mkdir -p lib/core/db
+mkdir -p lib/core/models
+mkdir -p lib/core/services
+mkdir -p lib/features/deliveries
+mkdir -p lib/features/billing
+mkdir -p lib/features/route
+mkdir -p lib/features/lock
+mkdir -p lib/features/settings
+
+echo "=== Writing lib/core/models/dairy_models.dart ==="
+cat << 'EOF' > lib/core/models/dairy_models.dart
+class Customer {
+  final int? id;
+  final String name;
+  final String phone;
+  final String address;
+  final double defaultLiters;
+  final double ratePerLiter;
+  final String milkType;
+  final double? latitude;
+  final double? longitude;
+  final double openingBalance;
+
+  const Customer({
+    this.id,
+    required this.name,
+    required this.phone,
+    required this.address,
+    this.defaultLiters = 1.0,
+    this.ratePerLiter = 70.0,
+    this.milkType = 'Buffalo',
+    this.latitude,
+    this.longitude,
+    this.openingBalance = 0.0,
+  });
+
+  Customer copyWith({
+    int? id,
+    String? name,
+    String? phone,
+    String? address,
+    double? defaultLiters,
+    double? ratePerLiter,
+    String? milkType,
+    double? latitude,
+    double? longitude,
+    double? openingBalance,
+  }) {
+    return Customer(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      phone: phone ?? this.phone,
+      address: address ?? this.address,
+      defaultLiters: defaultLiters ?? this.defaultLiters,
+      ratePerLiter: ratePerLiter ?? this.ratePerLiter,
+      milkType: milkType ?? this.milkType,
+      latitude: latitude ?? this.latitude,
+      longitude: longitude ?? this.longitude,
+      openingBalance: openingBalance ?? this.openingBalance,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'name': name,
+      'phone': phone,
+      'address': address,
+      'default_liters': defaultLiters,
+      'rate_per_liter': ratePerLiter,
+      'milk_type': milkType,
+      'latitude': latitude,
+      'longitude': longitude,
+      'opening_balance': openingBalance,
+    };
+  }
+
+  factory Customer.fromMap(Map<String, dynamic> map) {
+    return Customer(
+      id: map['id'] as int?,
+      name: map['name'] as String,
+      phone: map['phone'] as String? ?? '',
+      address: map['address'] as String? ?? '',
+      defaultLiters: (map['default_liters'] as num?)?.toDouble() ?? 1.0,
+      ratePerLiter: (map['rate_per_liter'] as num?)?.toDouble() ?? 70.0,
+      milkType: map['milk_type'] as String? ?? 'Buffalo',
+      latitude: (map['latitude'] as num?)?.toDouble(),
+      longitude: (map['longitude'] as num?)?.toDouble(),
+      openingBalance: (map['opening_balance'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+class DeliveryEntry {
+  final int? id;
+  final int customerId;
+  final String date; // YYYY-MM-DD
+  final double liters;
+  final double ratePerLiter;
+  final bool delivered;
+
+  const DeliveryEntry({
+    this.id,
+    required this.customerId,
+    required this.date,
+    required this.liters,
+    required this.ratePerLiter,
+    this.delivered = true,
+  });
+
+  double get amount => delivered ? liters * ratePerLiter : 0.0;
+
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'customer_id': customerId,
+      'date': date,
+      'liters': liters,
+      'rate_per_liter': ratePerLiter,
+      'delivered': delivered ? 1 : 0,
+    };
+  }
+
+  factory DeliveryEntry.fromMap(Map<String, dynamic> map) {
+    return DeliveryEntry(
+      id: map['id'] as int?,
+      customerId: map['customer_id'] as int,
+      date: map['date'] as String,
+      liters: (map['liters'] as num?)?.toDouble() ?? 0.0,
+      ratePerLiter: (map['rate_per_liter'] as num?)?.toDouble() ?? 70.0,
+      delivered: (map['delivered'] as int? ?? 1) == 1,
+    );
+  }
+}
+
+class PaymentEntry {
+  final int? id;
+  final int customerId;
+  final String date;
+  final double amount;
+  final String mode;
+  final String note;
+
+  const PaymentEntry({
+    this.id,
+    required this.customerId,
+    required this.date,
+    required this.amount,
+    this.mode = 'UPI',
+    this.note = '',
+  });
+
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'customer_id': customerId,
+      'date': date,
+      'amount': amount,
+      'mode': mode,
+      'note': note,
+    };
+  }
+
+  factory PaymentEntry.fromMap(Map<String, dynamic> map) {
+    return PaymentEntry(
+      id: map['id'] as int?,
+      customerId: map['customer_id'] as int,
+      date: map['date'] as String,
+      amount: (map['amount'] as num?)?.toDouble() ?? 0.0,
+      mode: map['mode'] as String? ?? 'UPI',
+      note: map['note'] as String? ?? '',
+    );
+  }
+}
+
+class CustomerBillSummary {
+  final Customer customer;
+  final double totalLiters;
+  final double deliveryTotal;
+  final double totalPaid;
+  final double netDue;
+
+  const CustomerBillSummary({
+    required this.customer,
+    required this.totalLiters,
+    required this.deliveryTotal,
+    required this.totalPaid,
+    required this.netDue,
+  });
+}
+EOF
+
+echo "=== Writing lib/core/db/database_helper.dart ==="
+cat << 'EOF' > lib/core/db/database_helper.dart
+import 'package:path/path.dart';
+import 'package:sqflite/sqflite.dart';
+import '../models/dairy_models.dart';
+
+class DatabaseHelper {
+  DatabaseHelper._();
+  static final DatabaseHelper instance = DatabaseHelper._();
+
+  Database? _db;
+
+  Future<Database> get database async {
+    if (_db != null) return _db!;
+    _db = await _initDb();
+    return _db!;
+  }
+
+  Future<String> getDatabaseFilePath() async {
+    final dbPath = await getDatabasesPath();
+    return join(dbPath, 'milk_master.db');
+  }
+
+  Future<Database> _initDb() async {
+    final path = await getDatabaseFilePath();
+    return openDatabase(
+      path,
+      version: 1,
+      onCreate: (db, version) async {
+        await db.execute('''
+          CREATE TABLE customers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            phone TEXT,
+            address TEXT,
+            default_liters REAL NOT NULL DEFAULT 1.0,
+            rate_per_liter REAL NOT NULL DEFAULT 70.0,
+            milk_type TEXT NOT NULL DEFAULT 'Buffalo',
+            latitude REAL,
+            longitude REAL,
+            opening_balance REAL NOT NULL DEFAULT 0.0
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE deliveries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            customer_id INTEGER NOT NULL,
+            date TEXT NOT NULL,
+            liters REAL NOT NULL,
+            rate_per_liter REAL NOT NULL,
+            delivered INTEGER NOT NULL DEFAULT 1,
+            UNIQUE(customer_id, date),
+            FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE CASCADE
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            customer_id INTEGER NOT NULL,
+            date TEXT NOT NULL,
+            amount REAL NOT NULL,
+            mode TEXT NOT NULL DEFAULT 'UPI',
+            note TEXT,
+            FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE CASCADE
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE daily_locks (
+            date TEXT PRIMARY KEY,
+            locked_at TEXT NOT NULL,
+            total_liters REAL NOT NULL,
+            total_amount REAL NOT NULL
+          )
+        ''');
+      },
+    );
+  }
+
+  Future<List<Customer>> getCustomers() async {
+    final db = await database;
+    final rows = await db.query('customers', orderBy: 'name ASC');
+    return rows.map((e) => Customer.fromMap(e)).toList();
+  }
+
+  Future<int> insertCustomer(Customer customer) async {
+    final db = await database;
+    return db.insert('customers', customer.toMap());
+  }
+
+  Future<int> updateCustomer(Customer customer) async {
+    final db = await database;
+    return db.update(
+      'customers',
+      customer.toMap(),
+      where: 'id = ?',
+      whereArgs: [customer.id],
+    );
+  }
+
+  Future<int> deleteCustomer(int id) async {
+    final db = await database;
+    await db.delete('deliveries', where: 'customer_id = ?', whereArgs: [id]);
+    await db.delete('payments', where: 'customer_id = ?', whereArgs: [id]);
+    return db.delete('customers', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<Map<int, DeliveryEntry>> getDeliveriesForDate(String date) async {
+    final db = await database;
+    final rows = await db.query(
+      'deliveries',
+      where: 'date = ?',
+      whereArgs: [date],
+    );
+    final result = <int, DeliveryEntry>{};
+    for (final row in rows) {
+      final entry = DeliveryEntry.fromMap(row);
+      result[entry.customerId] = entry;
+    }
+    return result;
+  }
+
+  Future<void> upsertDelivery(DeliveryEntry entry) async {
+    final db = await database;
+    await db.insert(
+      'deliveries',
+      entry.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<int> recordPayment(PaymentEntry payment) async {
+    final db = await database;
+    return db.insert('payments', payment.toMap());
+  }
+
+  Future<List<CustomerBillSummary>> getMonthlyBillSummaries(String yearMonth) async {
+    final db = await database;
+    final customers = await getCustomers();
+    final summaries = <CustomerBillSummary>[];
+
+    for (final customer in customers) {
+      final delRows = await db.query(
+        'deliveries',
+        where: 'customer_id = ? AND date LIKE ? AND delivered = 1',
+        whereArgs: [customer.id, '$yearMonth%'],
+      );
+
+      double totalLiters = 0.0;
+      double deliveryTotal = 0.0;
+      for (final row in delRows) {
+        final liters = (row['liters'] as num?)?.toDouble() ?? 0.0;
+        final rate = (row['rate_per_liter'] as num?)?.toDouble() ?? customer.ratePerLiter;
+        totalLiters += liters;
+        deliveryTotal += liters * rate;
+      }
+
+      final payRows = await db.query(
+        'payments',
+        where: 'customer_id = ? AND date LIKE ?',
+        whereArgs: [customer.id, '$yearMonth%'],
+      );
+
+      double totalPaid = 0.0;
+      for (final row in payRows) {
+        totalPaid += (row['amount'] as num?)?.toDouble() ?? 0.0;
+      }
+
+      final netDue = (customer.openingBalance + deliveryTotal - totalPaid);
+      summaries.add(
+        CustomerBillSummary(
+          customer: customer,
+          totalLiters: totalLiters,
+          deliveryTotal: deliveryTotal,
+          totalPaid: totalPaid,
+          netDue: netDue < 0 ? 0.0 : netDue,
+        ),
+      );
+    }
+
+    return summaries;
+  }
+
+  Future<bool> isDayLocked(String date) async {
+    final db = await database;
+    final rows = await db.query(
+      'daily_locks',
+      where: 'date = ?',
+      whereArgs: [date],
+    );
+    return rows.isNotEmpty;
+  }
+
+  Future<void> lockDay({
+    required String date,
+    required double totalLiters,
+    required double totalAmount,
+  }) async {
+    final db = await database;
+    await db.insert(
+      'daily_locks',
+      {
+        'date': date,
+        'locked_at': DateTime.now().toIso8601String(),
+        'total_liters': totalLiters,
+        'total_amount': totalAmount,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> unlockDay(String date) async {
+    final db = await database;
+    await db.delete('daily_locks', where: 'date = ?', whereArgs: [date]);
+  }
+}
+EOF
+
+echo "=== Writing lib/core/services/settings_service.dart ==="
+cat << 'EOF' > lib/core/services/settings_service.dart
+import 'package:shared_preferences/shared_preferences.dart';
+
+class SettingsService {
+  SettingsService._();
+  static final SettingsService instance = SettingsService._();
+
+  static const _upiIdKey = 'upi_id';
+  static const _dairyNameKey = 'dairy_name';
+  static const _defaultRateKey = 'default_rate';
+
+  Future<String> getUpiId() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_upiIdKey) ?? '';
+  }
+
+  Future<void> setUpiId(String upiId) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_upiIdKey, upiId.trim());
+  }
+
+  Future<String> getDairyName() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_dairyNameKey) ?? 'Milk Master Dairy';
+  }
+
+  Future<void> setDairyName(String name) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_dairyNameKey, name.trim().isEmpty ? 'Milk Master Dairy' : name.trim());
+  }
+
+  Future<double> getDefaultRate() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getDouble(_defaultRateKey) ?? 70.0;
+  }
+
+  Future<void> setDefaultRate(double rate) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_defaultRateKey, rate);
+  }
+}
+EOF
+
+echo "=== Writing lib/core/services/dairy_engine.dart ==="
+cat << 'EOF' > lib/core/services/dairy_engine.dart
+import 'dart:io';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../db/database_helper.dart';
+
+class DairyEngine {
+  DairyEngine._();
+
+  /// Builds a standard NPCI UPI payment URI for QR generation and UPI apps.
+  /// Example: if amount is 700, generates am=700.00 so scanning auto-fills ₹700.
+  static String buildUpiUri({
+    required String upiId,
+    required String payeeName,
+    required double amount,
+    required String note,
+  }) {
+    final cleanUpi = upiId.trim();
+    final formattedAmount = amount.toStringAsFixed(2);
+    final params = <String, String>{
+      'pa': cleanUpi,
+      'pn': payeeName.trim().isEmpty ? 'Milk Master Dairy' : payeeName.trim(),
+      'am': formattedAmount,
+      'cu': 'INR',
+      'tn': note.trim(),
+    };
+    final query = params.entries
+        .map((e) => '${Uri.encodeComponent(e.key)}=${Uri.encodeComponent(e.value)}')
+        .join('&');
+    return 'upi://pay?$query';
+  }
+
+  static String buildBillMessage({
+    required String dairyName,
+    required String customerName,
+    required String monthLabel,
+    required double totalLiters,
+    required double amountDue,
+    required String upiId,
+  }) {
+    final upiLink = upiId.trim().isNotEmpty
+        ? buildUpiUri(
+            upiId: upiId,
+            payeeName: dairyName,
+            amount: amountDue,
+            note: 'Milk Bill $monthLabel - $customerName',
+          )
+        : '';
+
+    final buffer = StringBuffer()
+      ..writeln('*$dairyName - Milk Bill*')
+      ..writeln('Customer: $customerName')
+      ..writeln('Period: $monthLabel')
+      ..writeln('Total Milk: ${totalLiters.toStringAsFixed(1)} L')
+      ..writeln('*Amount Due: Rs. ${amountDue.toStringAsFixed(2)}*');
+
+    if (upiId.trim().isNotEmpty) {
+      buffer
+        ..writeln('')
+        ..writeln('UPI ID: ${upiId.trim()}')
+        ..writeln('Scan the attached QR code or tap to pay:')
+        ..writeln(upiLink);
+    }
+
+    buffer
+      ..writeln('')
+      ..writeln('Thank you!');
+    return buffer.toString();
+  }
+
+  static String normalizePhoneForWhatsApp(String rawPhone) {
+    final digits = rawPhone.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length == 10) {
+      return '91$digits';
+    }
+    return digits;
+  }
+
+  static Future<bool> openWhatsAppTextBill({
+    required String phone,
+    required String message,
+  }) async {
+    final normalized = normalizePhoneForWhatsApp(phone);
+    final uri = normalized.isNotEmpty
+        ? Uri.parse('https://wa.me/$normalized?text=${Uri.encodeComponent(message)}')
+        : Uri.parse('https://wa.me/?text=${Uri.encodeComponent(message)}');
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  static Future<void> shareQrBillImage({
+    required File qrImageFile,
+    required String message,
+  }) async {
+    await Share.shareXFiles(
+      [XFile(qrImageFile.path)],
+      text: message,
+      subject: 'Milk Bill Payment QR',
+    );
+  }
+
+  static Future<void> backupDatabase() async {
+    final path = await DatabaseHelper.instance.getDatabaseFilePath();
+    final file = File(path);
+    if (await file.exists()) {
+      await Share.shareXFiles(
+        [XFile(file.path)],
+        text: 'Milk Master SQLite Database Backup',
+        subject: 'milk_master.db Backup',
+      );
+    }
+  }
+}
+EOF
+
+echo "=== Writing lib/core/services/notification_service.dart ==="
+cat << 'EOF' > lib/core/services/notification_service.dart
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/data/latest.dart' as tz;
+import 'package:timezone/timezone.dart' as tz;
+
+class NotificationService {
+  NotificationService._();
+  static final NotificationService instance = NotificationService._();
+
+  final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  bool _initialized = false;
+
+  Future<void> init() async {
+    if (_initialized) return;
+    tz.initializeTimeZones();
+
+    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const settings = InitializationSettings(android: androidSettings);
+    await _plugin.initialize(settings);
+
+    final androidPlugin = _plugin
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    await androidPlugin?.requestNotificationsPermission();
+
+    _initialized = true;
+  }
+
+  Future<void> showTestReminder() async {
+    await init();
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'milk_master_lock_channel',
+        '10PM Lock Reminders',
+        channelDescription: 'Daily 9:30 PM reminder to review and lock milk deliveries',
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+    );
+    await _plugin.show(
+      930,
+      'Milk Master 9:30 PM Reminder',
+      '30 minutes left to verify today\'s deliveries before the 10:00 PM lock!',
+      details,
+    );
+  }
+
+  Future<void> scheduleDaily930PmReminder() async {
+    await init();
+    final now = tz.TZDateTime.now(tz.local);
+    var scheduled = tz.TZDateTime(tz.local, now.year, now.month, now.day, 21, 30);
+    if (scheduled.isBefore(now)) {
+      scheduled = scheduled.add(const Duration(days: 1));
+    }
+
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'milk_master_lock_channel',
+        '10PM Lock Reminders',
+        channelDescription: 'Daily 9:30 PM reminder to review and lock milk deliveries',
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+    );
+
+    await _plugin.zonedSchedule(
+      931,
+      'Milk Master 10PM Lock Reminder',
+      'Check today\'s milk deliveries and lock your daily register.',
+      scheduled,
+      details,
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+      matchDateTimeComponents: DateTimeComponents.time,
+    );
+  }
+}
+EOF
+
+echo "=== Writing lib/features/settings/settings_dialog.dart ==="
+cat << 'EOF' > lib/features/settings/settings_dialog.dart
+import 'package:flutter/material.dart';
+import '../../core/services/settings_service.dart';
+
+Future<bool> showUpiSettingsDialog(BuildContext context) async {
+  final currentUpi = await SettingsService.instance.getUpiId();
+  final currentDairy = await SettingsService.instance.getDairyName();
+  final currentRate = await SettingsService.instance.getDefaultRate();
+
+  final upiController = TextEditingController(text: currentUpi);
+  final dairyController = TextEditingController(text: currentDairy);
+  final rateController = TextEditingController(text: currentRate.toStringAsFixed(0));
+
+  if (!context.mounted) return false;
+
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Dairy & UPI Settings'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: upiController,
+              decoration: const InputDecoration(
+                labelText: 'Your UPI ID',
+                hintText: 'e.g. name@okaxis or 9876543210@ybl',
+                prefixIcon: Icon(Icons.qr_code_2),
+                border: OutlineInputBorder(),
+              ),
+              keyboardType: TextInputType.emailAddress,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: dairyController,
+              decoration: const InputDecoration(
+                labelText: 'Dairy / Business Name',
+                hintText: 'Milk Master Dairy',
+                prefixIcon: Icon(Icons.storefront),
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: rateController,
+              decoration: const InputDecoration(
+                labelText: 'Default Rate per Liter (Rs.)',
+                prefixIcon: Icon(Icons.currency_rupee),
+                border: OutlineInputBorder(),
+              ),
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () async {
+            await SettingsService.instance.setUpiId(upiController.text);
+            await SettingsService.instance.setDairyName(dairyController.text);
+            final parsedRate = double.tryParse(rateController.text) ?? 70.0;
+            await SettingsService.instance.setDefaultRate(parsedRate);
+            if (ctx.mounted) Navigator.of(ctx).pop(true);
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    ),
+  );
+
+  return saved ?? false;
+}
+EOF
+
+echo "=== Writing lib/features/deliveries/deliveries_tab.dart ==="
+cat << 'EOF' > lib/features/deliveries/deliveries_tab.dart
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import '../../core/db/database_helper.dart';
+import '../../core/models/dairy_models.dart';
+import '../../core/services/dairy_engine.dart';
+import '../../core/services/settings_service.dart';
+import '../settings/settings_dialog.dart';
+
+class DeliveriesTab extends StatefulWidget {
+  const DeliveriesTab({super.key});
+
+  @override
+  State<DeliveriesTab> createState() => _DeliveriesTabState();
+}
+
+class _DeliveriesTabState extends State<DeliveriesTab> {
+  DateTime _selectedDate = DateTime.now();
+  List<Customer> _customers = [];
+  Map<int, DeliveryEntry> _deliveries = {};
+  bool _isLocked = false;
+  bool _loading = true;
+
+  String get _dateKey => DateFormat('yyyy-MM-dd').format(_selectedDate);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    setState(() => _loading = true);
+    final customers = await DatabaseHelper.instance.getCustomers();
+    final deliveries = await DatabaseHelper.instance.getDeliveriesForDate(_dateKey);
+    final locked = await DatabaseHelper.instance.isDayLocked(_dateKey);
+    if (!mounted) return;
+    setState(() {
+      _customers = customers;
+      _deliveries = deliveries;
+      _isLocked = locked;
+      _loading = false;
+    });
+  }
+
+  Future<void> _updateDelivery(Customer customer, double liters, bool delivered) async {
+    if (_isLocked) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('This day is locked. Unlock it in the 10PM Lock tab to edit.')),
+      );
+      return;
+    }
+    final entry = DeliveryEntry(
+      customerId: customer.id!,
+      date: _dateKey,
+      liters: liters < 0 ? 0 : liters,
+      ratePerLiter: customer.ratePerLiter,
+      delivered: delivered,
+    );
+    await DatabaseHelper.instance.upsertDelivery(entry);
+    await _loadData();
+  }
+
+  Future<void> _showAddOrEditCustomerDialog([Customer? existing]) async {
+    final defaultRate = await SettingsService.instance.getDefaultRate();
+    if (!mounted) return;
+
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
+    final addrCtrl = TextEditingController(text: existing?.address ?? '');
+    final litersCtrl = TextEditingController(
+      text: (existing?.defaultLiters ?? 1.0).toString(),
+    );
+    final rateCtrl = TextEditingController(
+      text: (existing?.ratePerLiter ?? defaultRate).toStringAsFixed(0),
+    );
+    final balanceCtrl = TextEditingController(
+      text: (existing?.openingBalance ?? 0.0).toStringAsFixed(0),
+    );
+    String milkType = existing?.milkType ?? 'Buffalo';
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          title: Text(existing == null ? 'Add Customer' : 'Edit Customer'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Customer Name *'),
+                ),
+                TextField(
+                  controller: phoneCtrl,
+                  decoration: const InputDecoration(labelText: 'WhatsApp Phone Number'),
+                  keyboardType: TextInputType.phone,
+                ),
+                TextField(
+                  controller: addrCtrl,
+                  decoration: const InputDecoration(labelText: 'Address / Landmark'),
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: litersCtrl,
+                        decoration: const InputDecoration(labelText: 'Daily Liters'),
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        controller: rateCtrl,
+                        decoration: const InputDecoration(labelText: 'Rate/L (Rs.)'),
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      ),
+                    ),
+                  ],
+                ),
+                TextField(
+                  controller: balanceCtrl,
+                  decoration: const InputDecoration(labelText: 'Opening Balance (Rs.)'),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: milkType,
+                  decoration: const InputDecoration(labelText: 'Milk Type'),
+                  items: const [
+                    DropdownMenuItem(value: 'Buffalo', child: Text('Buffalo')),
+                    DropdownMenuItem(value: 'Cow', child: Text('Cow')),
+                    DropdownMenuItem(value: 'Mixed', child: Text('Mixed')),
+                  ],
+                  onChanged: (v) => setModalState(() => milkType = v ?? 'Buffalo'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            if (existing != null)
+              TextButton(
+                onPressed: () async {
+                  await DatabaseHelper.instance.deleteCustomer(existing.id!);
+                  if (ctx.mounted) Navigator.of(ctx).pop(true);
+                },
+                style: TextButton.styleFrom(foregroundColor: Colors.red),
+                child: const Text('Delete'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) return;
+                final customer = Customer(
+                  id: existing?.id,
+                  name: nameCtrl.text.trim(),
+                  phone: phoneCtrl.text.trim(),
+                  address: addrCtrl.text.trim(),
+                  defaultLiters: double.tryParse(litersCtrl.text) ?? 1.0,
+                  ratePerLiter: double.tryParse(rateCtrl.text) ?? defaultRate,
+                  milkType: milkType,
+                  latitude: existing?.latitude,
+                  longitude: existing?.longitude,
+                  openingBalance: double.tryParse(balanceCtrl.text) ?? 0.0,
+                );
+                if (existing == null) {
+                  await DatabaseHelper.instance.insertCustomer(customer);
+                } else {
+                  await DatabaseHelper.instance.updateCustomer(customer);
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop(true);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (saved == true) {
+      await _loadData();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    double totalLiters = 0;
+    double totalAmount = 0;
+    for (final entry in _deliveries.values) {
+      if (entry.delivered) {
+        totalLiters += entry.liters;
+        totalAmount += entry.amount;
+      }
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Milk Master'),
+        actions: [
+          IconButton(
+            tooltip: 'Backup Database to Drive / WhatsApp',
+            icon: const Icon(Icons.cloud_upload_outlined),
+            onPressed: () async {
+              await DairyEngine.backupDatabase();
+            },
+          ),
+          IconButton(
+            tooltip: 'UPI & Dairy Settings',
+            icon: const Icon(Icons.settings),
+            onPressed: () async {
+              final changed = await showUpiSettingsDialog(context);
+              if (changed && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('UPI & Dairy settings saved')),
+                );
+              }
+            },
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.chevron_left),
+                      onPressed: () {
+                        setState(() {
+                          _selectedDate = _selectedDate.subtract(const Duration(days: 1));
+                        });
+                        _loadData();
+                      },
+                    ),
+                    Text(
+                      DateFormat('dd MMM yyyy').format(_selectedDate),
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.chevron_right),
+                      onPressed: () {
+                        setState(() {
+                          _selectedDate = _selectedDate.add(const Duration(days: 1));
+                        });
+                        _loadData();
+                      },
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      '${totalLiters.toStringAsFixed(1)} L',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    ),
+                    Text(
+                      'Rs. ${totalAmount.toStringAsFixed(0)}',
+                      style: TextStyle(color: Theme.of(context).colorScheme.primary),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (_isLocked)
+            Container(
+              width: double.infinity,
+              color: Colors.amber.shade100,
+              padding: const EdgeInsets.all(8),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.lock, size: 16),
+                  SizedBox(width: 6),
+                  Text('Day Locked — Unlock in 10PM Lock tab to edit'),
+                ],
+              ),
+            ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _customers.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.local_drink_outlined, size: 64, color: Colors.grey),
+                            const SizedBox(height: 12),
+                            const Text('No customers yet'),
+                            const SizedBox(height: 8),
+                            FilledButton.icon(
+                              onPressed: () => _showAddOrEditCustomerDialog(),
+                              icon: const Icon(Icons.person_add),
+                              label: const Text('Add First Customer'),
+                            ),
+                          ],
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(12),
+                        itemCount: _customers.length,
+                        itemBuilder: (context, index) {
+                          final customer = _customers[index];
+                          final entry = _deliveries[customer.id];
+                          final delivered = entry?.delivered ?? false;
+                          final liters = entry?.liters ?? customer.defaultLiters;
+
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: InkWell(
+                                      onTap: () => _showAddOrEditCustomerDialog(customer),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            customer.name,
+                                            style: const TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '${customer.milkType} • Rs.${customer.ratePerLiter.toStringAsFixed(0)}/L',
+                                            style: const TextStyle(color: Colors.grey),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.remove_circle_outline),
+                                    onPressed: () => _updateDelivery(
+                                      customer,
+                                      (liters - 0.5).clamp(0.0, 100.0),
+                                      true,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${liters.toStringAsFixed(1)} L',
+                                    style: const TextStyle(fontWeight: FontWeight.bold),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.add_circle_outline),
+                                    onPressed: () => _updateDelivery(
+                                      customer,
+                                      liters + 0.5,
+                                      true,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  FilterChip(
+                                    label: Text(delivered ? 'Done' : 'Mark'),
+                                    selected: delivered,
+                                    onSelected: (val) => _updateDelivery(
+                                      customer,
+                                      liters,
+                                      val,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _showAddOrEditCustomerDialog(),
+        icon: const Icon(Icons.person_add),
+        label: const Text('Customer'),
+      ),
+    );
+  }
+}
+EOF
+
+echo "=== Writing lib/features/billing/bill_qr_sheet.dart ==="
+cat << 'EOF' > lib/features/billing/bill_qr_sheet.dart
+import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import '../../core/models/dairy_models.dart';
+import '../../core/services/dairy_engine.dart';
+import '../../core/services/settings_service.dart';
+import '../settings/settings_dialog.dart';
+
+class BillQrSheet extends StatefulWidget {
+  final CustomerBillSummary summary;
+  final String monthLabel;
+
+  const BillQrSheet({
+    super.key,
+    required this.summary,
+    required this.monthLabel,
+  });
+
+  @override
+  State<BillQrSheet> createState() => _BillQrSheetState();
+}
+
+class _BillQrSheetState extends State<BillQrSheet> {
+  final GlobalKey _qrCardKey = GlobalKey();
+  late final TextEditingController _amountController;
+  String _upiId = '';
+  String _dairyName = 'Milk Master Dairy';
+  bool _sharing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _amountController = TextEditingController(
+      text: widget.summary.netDue.toStringAsFixed(0),
+    );
+    _loadSettings();
+  }
+
+  Future<void> _loadSettings() async {
+    final upi = await SettingsService.instance.getUpiId();
+    final dairy = await SettingsService.instance.getDairyName();
+    if (!mounted) return;
+    setState(() {
+      _upiId = upi;
+      _dairyName = dairy;
+    });
+  }
+
+  double get _currentAmount => double.tryParse(_amountController.text.trim()) ?? widget.summary.netDue;
+
+  Future<void> _shareQrToCustomer() async {
+    if (_upiId.trim().isEmpty) {
+      final saved = await showUpiSettingsDialog(context);
+      if (saved) await _loadSettings();
+      if (_upiId.trim().isEmpty) return;
+    }
+
+    setState(() => _sharing = true);
+    try {
+      final boundary = _qrCardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) return;
+
+      final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) return;
+
+      final dir = await getTemporaryDirectory();
+      final safeName = widget.summary.customer.name.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
+      final file = File('${dir.path}/bill_qr_${safeName}_${_currentAmount.toStringAsFixed(0)}.png');
+      await file.writeAsBytes(byteData.buffer.asUint8List());
+
+      final message = DairyEngine.buildBillMessage(
+        dairyName: _dairyName,
+        customerName: widget.summary.customer.name,
+        monthLabel: widget.monthLabel,
+        totalLiters: widget.summary.totalLiters,
+        amountDue: _currentAmount,
+        upiId: _upiId,
+      );
+
+      await DairyEngine.shareQrBillImage(qrImageFile: file, message: message);
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final amount = _currentAmount;
+    final upiUri = _upiId.trim().isNotEmpty
+        ? DairyEngine.buildUpiUri(
+            upiId: _upiId,
+            payeeName: _dairyName,
+            amount: amount,
+            note: 'Milk Bill ${widget.monthLabel} - ${widget.summary.customer.name}',
+          )
+        : '';
+
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 16,
+        right: 16,
+        top: 16,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Bill Payment QR',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+                TextButton.icon(
+                  onPressed: () async {
+                    final saved = await showUpiSettingsDialog(context);
+                    if (saved) await _loadSettings();
+                  },
+                  icon: const Icon(Icons.edit, size: 18),
+                  label: Text(_upiId.isEmpty ? 'Set UPI ID' : 'Change UPI'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _amountController,
+              decoration: const InputDecoration(
+                labelText: 'Bill Amount for QR (Rs.)',
+                prefixIcon: Icon(Icons.currency_rupee),
+                border: OutlineInputBorder(),
+              ),
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 16),
+            if (_upiId.trim().isEmpty)
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.orange.shade200),
+                ),
+                child: Column(
+                  children: [
+                    const Icon(Icons.qr_code_2, size: 48, color: Colors.orange),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Enter your UPI ID to generate a dynamic payment QR code.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () async {
+                        final saved = await showUpiSettingsDialog(context);
+                        if (saved) await _loadSettings();
+                      },
+                      child: const Text('Enter My UPI ID'),
+                    ),
+                  ],
+                ),
+              )
+            else
+              RepaintBoundary(
+                key: _qrCardKey,
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.green.shade200, width: 2),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _dairyName,
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF1B5E20),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${widget.summary.customer.name} • ${widget.monthLabel}',
+                        style: const TextStyle(fontSize: 14, color: Colors.black87),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Rs. ${amount.toStringAsFixed(2)}',
+                        style: const TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.black,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      QrImageView(
+                        data: upiUri,
+                        version: QrVersions.auto,
+                        size: 210,
+                        backgroundColor: Colors.white,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'UPI ID: $_upiId',
+                        style: const TextStyle(fontSize: 13, color: Colors.black54),
+                      ),
+                      const Text(
+                        'Scan with GPay, PhonePe, Paytm or any UPI app',
+                        style: TextStyle(fontSize: 11, color: Colors.grey),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _sharing ? null : _shareQrToCustomer,
+                    icon: _sharing
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.share),
+                    label: const Text('Send QR Bill'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final message = DairyEngine.buildBillMessage(
+                      dairyName: _dairyName,
+                      customerName: widget.summary.customer.name,
+                      monthLabel: widget.monthLabel,
+                      totalLiters: widget.summary.totalLiters,
+                      amountDue: amount,
+                      upiId: _upiId,
+                    );
+                    await DairyEngine.openWhatsAppTextBill(
+                      phone: widget.summary.customer.phone,
+                      message: message,
+                    );
+                  },
+                  icon: const Icon(Icons.chat),
+                  label: const Text('WhatsApp'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+EOF
+
+echo "=== Writing lib/features/billing/billing_tab.dart ==="
+cat << 'EOF' > lib/features/billing/billing_tab.dart
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import '../../core/db/database_helper.dart';
+import '../../core/models/dairy_models.dart';
+import '../../core/services/settings_service.dart';
+import '../settings/settings_dialog.dart';
+import 'bill_qr_sheet.dart';
+
+class BillingTab extends StatefulWidget {
+  const BillingTab({super.key});
+
+  @override
+  State<BillingTab> createState() => _BillingTabState();
+}
+
+class _BillingTabState extends State<BillingTab> {
+  DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
+  List<CustomerBillSummary> _summaries = [];
+  String _upiId = '';
+  bool _loading = true;
+
+  String get _yearMonth => DateFormat('yyyy-MM').format(_selectedMonth);
+  String get _monthLabel => DateFormat('MMMM yyyy').format(_selectedMonth);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBills();
+  }
+
+  Future<void> _loadBills() async {
+    setState(() => _loading = true);
+    final summaries = await DatabaseHelper.instance.getMonthlyBillSummaries(_yearMonth);
+    final upiId = await SettingsService.instance.getUpiId();
+    if (!mounted) return;
+    setState(() {
+      _summaries = summaries;
+      _upiId = upiId;
+      _loading = false;
+    });
+  }
+
+  Future<void> _recordPaymentDialog(CustomerBillSummary summary) async {
+    final ctrl = TextEditingController(text: summary.netDue.toStringAsFixed(0));
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Record Payment - ${summary.customer.name}'),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(
+            labelText: 'Amount Received (Rs.)',
+            prefixIcon: Icon(Icons.currency_rupee),
+          ),
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final amt = double.tryParse(ctrl.text.trim()) ?? 0.0;
+              if (amt <= 0) return;
+              await DatabaseHelper.instance.recordPayment(
+                PaymentEntry(
+                  customerId: summary.customer.id!,
+                  date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
+                  amount: amt,
+                ),
+              );
+              if (ctx.mounted) Navigator.of(ctx).pop(true);
+            },
+            child: const Text('Save Payment'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) {
+      await _loadBills();
+    }
+  }
+
+  void _openQrSheet(CustomerBillSummary summary) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => BillQrSheet(summary: summary, monthLabel: _monthLabel),
+    ).then((_) => _loadBills());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final totalDue = _summaries.fold<double>(0, (sum, s) => sum + s.netDue);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Billing & UPI QR'),
+        actions: [
+          TextButton.icon(
+            onPressed: () async {
+              final changed = await showUpiSettingsDialog(context);
+              if (changed) await _loadBills();
+            },
+            icon: const Icon(Icons.qr_code_2),
+            label: Text(_upiId.isEmpty ? 'Set UPI' : 'UPI Set'),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.chevron_left),
+                      onPressed: () {
+                        setState(() {
+                          _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month - 1);
+                        });
+                        _loadBills();
+                      },
+                    ),
+                    Text(
+                      _monthLabel,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.chevron_right),
+                      onPressed: () {
+                        setState(() {
+                          _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month + 1);
+                        });
+                        _loadBills();
+                      },
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    const Text('Total Due', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                    Text(
+                      'Rs. ${totalDue.toStringAsFixed(0)}',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (_upiId.isEmpty)
+            MaterialBanner(
+              content: const Text('Add your UPI ID to auto-generate exact amount QR bills.'),
+              leading: const Icon(Icons.qr_code_scanner),
+              actions: [
+                TextButton(
+                  onPressed: () async {
+                    final changed = await showUpiSettingsDialog(context);
+                    if (changed) await _loadBills();
+                  },
+                  child: const Text('ENTER UPI ID'),
+                ),
+              ],
+            ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _summaries.isEmpty
+                    ? const Center(child: Text('Add customers in the Deliveries tab first.'))
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(12),
+                        itemCount: _summaries.length,
+                        itemBuilder: (context, index) {
+                          final s = _summaries[index];
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            child: Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        s.customer.name,
+                                        style: const TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      Text(
+                                        'Rs. ${s.netDue.toStringAsFixed(0)}',
+                                        style: TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.bold,
+                                          color: s.netDue > 0 ? Colors.red.shade700 : Colors.green,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Milk: ${s.totalLiters.toStringAsFixed(1)} L • Bill: Rs.${s.deliveryTotal.toStringAsFixed(0)} • Paid: Rs.${s.totalPaid.toStringAsFixed(0)}',
+                                    style: const TextStyle(color: Colors.grey, fontSize: 13),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: FilledButton.icon(
+                                          onPressed: () => _openQrSheet(s),
+                                          icon: const Icon(Icons.qr_code_2),
+                                          label: const Text('QR & Send Bill'),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      OutlinedButton.icon(
+                                        onPressed: () => _recordPaymentDialog(s),
+                                        icon: const Icon(Icons.check_circle_outline),
+                                        label: const Text('Paid'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+EOF
+
+echo "=== Writing lib/features/route/route_tab.dart ==="
+cat << 'EOF' > lib/features/route/route_tab.dart
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../core/db/database_helper.dart';
+import '../../core/models/dairy_models.dart';
+
+class RouteTab extends StatefulWidget {
+  const RouteTab({super.key});
+
+  @override
+  State<RouteTab> createState() => _RouteTabState();
+}
+
+class _RouteTabState extends State<RouteTab> {
+  List<Customer> _customers = [];
+  LatLng _center = const LatLng(17.3850, 78.4867);
+  GoogleMapController? _mapController;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRoute();
+  }
+
+  Future<void> _loadRoute() async {
+    final customers = await DatabaseHelper.instance.getCustomers();
+    if (mounted) {
+      setState(() => _customers = customers);
+    }
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.always || perm == LocationPermission.whileInUse) {
+        final pos = await Geolocator.getCurrentPosition();
+        if (!mounted) return;
+        setState(() => _center = LatLng(pos.latitude, pos.longitude));
+        _mapController?.animateCamera(CameraUpdate.newLatLngZoom(_center, 14));
+      }
+    } catch (_) {
+      // Ignore location errors if GPS is disabled.
+    }
+  }
+
+  Future<void> _pinCurrentLocation(Customer customer) async {
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.always || perm == LocationPermission.whileInUse) {
+        final pos = await Geolocator.getCurrentPosition();
+        await DatabaseHelper.instance.updateCustomer(
+          customer.copyWith(latitude: pos.latitude, longitude: pos.longitude),
+        );
+        await _loadRoute();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Saved GPS location for ${customer.name}')),
+          );
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Enable GPS location permission to pin customers.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _navigateToCustomer(Customer c) async {
+    final query = (c.latitude != null && c.longitude != null)
+        ? '${c.latitude},${c.longitude}'
+        : Uri.encodeComponent(c.address.isNotEmpty ? c.address : c.name);
+    final uri = Uri.parse('https://www.google.com/maps/search/?api=1&query=$query');
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final markers = <Marker>{};
+    for (final c in _customers) {
+      if (c.latitude != null && c.longitude != null) {
+        markers.add(
+          Marker(
+            markerId: MarkerId('c_${c.id}'),
+            position: LatLng(c.latitude!, c.longitude!),
+            infoWindow: InfoWindow(title: c.name, snippet: c.address),
+          ),
+        );
+      }
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Delivery Route'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.my_location),
+            onPressed: _loadRoute,
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          SizedBox(
+            height: 240,
+            child: GoogleMap(
+              initialCameraPosition: CameraPosition(target: _center, zoom: 13),
+              myLocationEnabled: true,
+              markers: markers,
+              onMapCreated: (ctrl) => _mapController = ctrl,
+            ),
+          ),
+          Expanded(
+            child: _customers.isEmpty
+                ? const Center(child: Text('No customers on route yet.'))
+                : ListView.builder(
+                    padding: const EdgeInsets.all(12),
+                    itemCount: _customers.length,
+                    itemBuilder: (context, index) {
+                      final c = _customers[index];
+                      return Card(
+                        child: ListTile(
+                          title: Text(c.name),
+                          subtitle: Text(
+                            c.address.isNotEmpty ? c.address : 'Tap pin icon to save GPS location',
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Save Current GPS',
+                                icon: Icon(
+                                  Icons.add_location_alt,
+                                  color: c.latitude != null ? Colors.green : Colors.grey,
+                                ),
+                                onPressed: () => _pinCurrentLocation(c),
+                              ),
+                              IconButton(
+                                tooltip: 'Open in Google Maps',
+                                icon: const Icon(Icons.directions, color: Colors.blue),
+                                onPressed: () => _navigateToCustomer(c),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+EOF
+
+echo "=== Writing lib/features/lock/lock_tab.dart ==="
+cat << 'EOF' > lib/features/lock/lock_tab.dart
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import '../../core/db/database_helper.dart';
+import '../../core/services/notification_service.dart';
+
+class LockTab extends StatefulWidget {
+  const LockTab({super.key});
+
+  @override
+  State<LockTab> createState() => _LockTabState();
+}
+
+class _LockTabState extends State<LockTab> {
+  final String _todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
+  bool _locked = false;
+  double _totalLiters = 0;
+  double _totalAmount = 0;
+  int _deliveredCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStatus();
+  }
+
+  Future<void> _loadStatus() async {
+    final locked = await DatabaseHelper.instance.isDayLocked(_todayKey);
+    final entries = await DatabaseHelper.instance.getDeliveriesForDate(_todayKey);
+    double liters = 0;
+    double amount = 0;
+    int count = 0;
+    for (final e in entries.values) {
+      if (e.delivered) {
+        liters += e.liters;
+        amount += e.amount;
+        count++;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _locked = locked;
+      _totalLiters = liters;
+      _totalAmount = amount;
+      _deliveredCount = count;
+    });
+  }
+
+  Future<void> _toggleLock() async {
+    if (_locked) {
+      await DatabaseHelper.instance.unlockDay(_todayKey);
+    } else {
+      await DatabaseHelper.instance.lockDay(
+        date: _todayKey,
+        totalLiters: _totalLiters,
+        totalAmount: _totalAmount,
+      );
+    }
+    await _loadStatus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('10PM Daily Lock'),
+        actions: [
+          IconButton(
+            tooltip: 'Test 9:30 PM Reminder Notification',
+            icon: const Icon(Icons.notifications_active),
+            onPressed: () async {
+              await NotificationService.instance.showTestReminder();
+              await NotificationService.instance.scheduleDaily930PmReminder();
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Test notification sent & 9:30 PM daily reminder scheduled!')),
+                );
+              }
+            },
+          ),
+        ],
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  children: [
+                    Icon(
+                      _locked ? Icons.lock : Icons.lock_open,
+                      size: 56,
+                      color: _locked ? Colors.green : Colors.orange,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      _locked ? 'Today\'s Register is LOCKED' : 'Today\'s Register is OPEN',
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    Text('Date: $_todayKey'),
+                    const SizedBox(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        Column(
+                          children: [
+                            const Text('Deliveries', style: TextStyle(color: Colors.grey)),
+                            Text('$_deliveredCount', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                        Column(
+                          children: [
+                            const Text('Total Milk', style: TextStyle(color: Colors.grey)),
+                            Text('${_totalLiters.toStringAsFixed(1)} L', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                        Column(
+                          children: [
+                            const Text('Revenue', style: TextStyle(color: Colors.grey)),
+                            Text('Rs.${_totalAmount.toStringAsFixed(0)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: _toggleLock,
+              icon: Icon(_locked ? Icons.lock_open : Icons.lock),
+              label: Text(_locked ? 'Unlock Today\'s Register' : 'Lock Today\'s Register Now'),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () async {
+                await NotificationService.instance.showTestReminder();
+                await NotificationService.instance.scheduleDaily930PmReminder();
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('9:30 PM reminder tested & scheduled')),
+                  );
+                }
+              },
+              icon: const Icon(Icons.notifications_active_outlined),
+              label: const Text('Test & Enable 9:30 PM Reminder'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+EOF
+
+echo "=== Writing lib/main.dart ==="
+cat << 'EOF' > lib/main.dart
+import 'package:flutter/material.dart';
+import 'core/services/notification_service.dart';
+import 'features/billing/billing_tab.dart';
+import 'features/deliveries/deliveries_tab.dart';
+import 'features/lock/lock_tab.dart';
+import 'features/route/route_tab.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await NotificationService.instance.init();
+  runApp(const MilkMasterApp());
+}
+
+class MilkMasterApp extends StatelessWidget {
+  const MilkMasterApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Milk Master',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1B5E20)),
+        useMaterial3: true,
+      ),
+      home: const HomeShell(),
+    );
+  }
+}
+
+class HomeShell extends StatefulWidget {
+  const HomeShell({super.key});
+
+  @override
+  State<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends State<HomeShell> {
+  int _index = 0;
+
+  final List<Widget> _tabs = const [
+    DeliveriesTab(),
+    BillingTab(),
+    RouteTab(),
+    LockTab(),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: _tabs[_index],
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _index,
+        onDestinationSelected: (i) => setState(() => _index = i),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.local_drink_outlined),
+            selectedIcon: Icon(Icons.local_drink),
+            label: 'Deliveries',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.qr_code_2_outlined),
+            selectedIcon: Icon(Icons.qr_code_2),
+            label: 'Billing & QR',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.map_outlined),
+            selectedIcon: Icon(Icons.map),
+            label: 'Route',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.lock_clock_outlined),
+            selectedIcon: Icon(Icons.lock_clock),
+            label: '10PM Lock',
+          ),
+        ],
+      ),
+    );
+  }
+}
+EOF
+
+echo "=== Patching AndroidManifest.xml and Gradle for minSdk 23 + desugaring ==="
+python3 - << 'PYEOF'
+from pathlib import Path
+import re
+
+# 1. Patch AndroidManifest.xml
+manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+manifest = manifest_path.read_text(encoding="utf-8")
+
+perms = [
+    '<uses-permission android:name="android.permission.INTERNET"/>',
+    '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>',
+    '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>',
+    '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>',
+]
+for p in perms:
+    if p not in manifest:
+        manifest = manifest.replace("<application", f"    {p}\n    <application", 1)
+
+maps_meta = '<meta-data android:name="com.google.android.geo.API_KEY" android:value="YOUR_GOOGLE_MAPS_API_KEY"/>'
+if "com.google.android.geo.API_KEY" not in manifest:
+    manifest = manifest.replace("</application>", f"        {maps_meta}\n    </application>", 1)
+
+manifest_path.write_text(manifest, encoding="utf-8")
+
+# 2. Patch android/app/build.gradle or build.gradle.kts
+groovy_gradle = Path("android/app/build.gradle")
+kts_gradle = Path("android/app/build.gradle.kts")
+
+if groovy_gradle.exists():
+    txt = groovy_gradle.read_text(encoding="utf-8")
+    txt = re.sub(r'minSdk\s*=?\s*\S+', 'minSdk = 23', txt)
+    txt = re.sub(r'minSdkVersion\s+\S+', 'minSdkVersion 23', txt)
+    if "coreLibraryDesugaringEnabled" not in txt:
+        txt = txt.replace(
+            "compileOptions {",
+            "compileOptions {\n        coreLibraryDesugaringEnabled true",
+            1,
+        )
+    if "desugar_jdk_libs" not in txt:
+        txt += '\n\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"\n}\n'
+    groovy_gradle.write_text(txt, encoding="utf-8")
+elif kts_gradle.exists():
+    txt = kts_gradle.read_text(encoding="utf-8")
+    txt = re.sub(r'minSdk\s*=\s*\S+', 'minSdk = 23', txt)
+    if "isCoreLibraryDesugaringEnabled" not in txt:
+        txt = txt.replace(
+            "compileOptions {",
+            "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
+            1,
+        )
+    if "desugar_jdk_libs" not in txt:
+        txt += '\n\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")\n}\n'
+    kts_gradle.write_text(txt, encoding="utf-8")
+
+print("Patched AndroidManifest.xml and Gradle successfully.")
+PYEOF
+
+echo "=== Running flutter pub get ==="
+flutter pub get
+echo "=== Setup complete! Ready for: flutter build apk --release ==="
