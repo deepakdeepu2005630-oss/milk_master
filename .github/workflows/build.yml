@@ -43,6 +43,7 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
       - run: |
+          sed -i 's/&lt;/</g; s/&gt;/>/g; s/&quot;/"/g; s/&amp;/\&/g' milk_master_setup.txt
           bash milk_master_setup.txt
           cd milk_master
           flutter build apk --release
