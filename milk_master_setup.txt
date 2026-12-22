@@ -7,12 +7,12 @@ rm -rf "$APP_NAME"
 flutter create --org com.milkmaster --platforms=android "$APP_NAME"
 cd "$APP_NAME"
 
-echo "=== Writing pubspec.yaml ==="
+echo "=== Writing pubspec.yaml (Milk Master v2.0.0+5) ==="
 cat << 'EOF' > pubspec.yaml
 name: milk_master
-description: Milk Master v1.3 - Dairy delivery, shifts, pause confirm, cow moo proximity alert, OpenStreetMap, and direct WhatsApp UPI QR billing.
+description: Milk Master v2.0 - Full solo dairy OS: herd & yield tracking, fodder & expenses, cost/L analytics, smart delivery shifts, glass bottle ledger, shortest-path satellite routing, and direct WhatsApp UPI QR billing.
 publish_to: 'none'
-version: 1.3.0+4
+version: 2.0.0+5
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -54,6 +54,7 @@ mkdir -p lib/features/billing
 mkdir -p lib/features/route
 mkdir -p lib/features/lock
 mkdir -p lib/features/settings
+mkdir -p lib/features/farm
 mkdir -p lib/features/earnings
 mkdir -p android/app/src/main/res/xml
 mkdir -p android/app/src/main/res/raw
@@ -228,7 +229,8 @@ class AppTheme {
 }
 EOF
 
-echo "=== Writing lib/core/models/dairy_models.dart ==="
+
+echo "=== Writing lib/core/models/dairy_models.dart (v2.0) ==="
 cat << 'EOF' > lib/core/models/dairy_models.dart
 class MilkQuantityOption {
   final String label;
@@ -241,6 +243,19 @@ const List<MilkQuantityOption> kStandardQuantities = [
   MilkQuantityOption('500 ml', 0.5),
   MilkQuantityOption('750 ml', 0.75),
   MilkQuantityOption('1 L', 1.0),
+];
+
+const List<String> kMilkContainerTypes = ['Glass Bottle', 'Packet'];
+const List<String> kBuffaloBreeds = ['Murrah', 'Jaffarabadi', 'Mehsana', 'Gir', 'HF', 'Jersey', 'Other'];
+const List<String> kBuffaloStatuses = ['Milking', 'Dry', 'Pregnant', 'Heifer'];
+const List<String> kExpenseCategories = [
+  'Feed/Fodder',
+  'Labor',
+  'Electricity',
+  'Vet/Medicine',
+  'Transport',
+  'Equipment',
+  'Other',
 ];
 
 String formatMilkQty(double liters) {
@@ -263,8 +278,10 @@ class Customer {
   final double ratePerLiter;
   final String milkType;
   final String shift; // 'morning', 'evening', 'both'
+  final String containerType; // 'Glass Bottle', 'Packet'
+  final int bottlesOwed;
   final bool isPaused;
-  final String? resumeDate; // YYYY-MM-DD (asks confirmation before resuming)
+  final String? resumeDate; // YYYY-MM-DD
   final double? latitude;
   final double? longitude;
   final double openingBalance;
@@ -278,6 +295,8 @@ class Customer {
     this.ratePerLiter = 70.0,
     this.milkType = 'Buffalo',
     this.shift = 'morning',
+    this.containerType = 'Glass Bottle',
+    this.bottlesOwed = 0,
     this.isPaused = false,
     this.resumeDate,
     this.latitude,
@@ -299,6 +318,8 @@ class Customer {
     double? ratePerLiter,
     String? milkType,
     String? shift,
+    String? containerType,
+    int? bottlesOwed,
     bool? isPaused,
     String? resumeDate,
     bool clearResumeDate = false,
@@ -315,6 +336,8 @@ class Customer {
       ratePerLiter: ratePerLiter ?? this.ratePerLiter,
       milkType: milkType ?? this.milkType,
       shift: shift ?? this.shift,
+      containerType: containerType ?? this.containerType,
+      bottlesOwed: bottlesOwed ?? this.bottlesOwed,
       isPaused: isPaused ?? this.isPaused,
       resumeDate: clearResumeDate ? null : (resumeDate ?? this.resumeDate),
       latitude: latitude ?? this.latitude,
@@ -333,6 +356,8 @@ class Customer {
       'rate_per_liter': ratePerLiter,
       'milk_type': milkType,
       'shift': shift,
+      'container_type': containerType,
+      'bottles_owed': bottlesOwed,
       'is_paused': isPaused ? 1 : 0,
       'resume_date': resumeDate,
       'latitude': latitude,
@@ -351,6 +376,8 @@ class Customer {
       ratePerLiter: (map['rate_per_liter'] as num?)?.toDouble() ?? 70.0,
       milkType: map['milk_type'] as String? ?? 'Buffalo',
       shift: map['shift'] as String? ?? 'morning',
+      containerType: map['container_type'] as String? ?? 'Glass Bottle',
+      bottlesOwed: (map['bottles_owed'] as num?)?.toInt() ?? 0,
       isPaused: (map['is_paused'] as int? ?? 0) == 1,
       resumeDate: map['resume_date'] as String?,
       latitude: (map['latitude'] as num?)?.toDouble(),
@@ -368,7 +395,7 @@ class DeliveryEntry {
   final double liters;
   final double ratePerLiter;
   final bool delivered;
-  final String note; // '', 'Extra', 'Skipped', 'Cash Paid'
+  final String note;
 
   const DeliveryEntry({
     this.id,
@@ -415,7 +442,7 @@ class PaymentEntry {
   final int customerId;
   final String date;
   final double amount;
-  final String mode;
+  final String mode; // 'UPI', 'Cash', 'Bank'
   final String note;
 
   const PaymentEntry({
@@ -450,31 +477,256 @@ class PaymentEntry {
   }
 }
 
+class DailyLock {
+  final String date;
+  final String lockedAt;
+  final double totalLiters;
+  final double totalAmount;
+
+  const DailyLock({
+    required this.date,
+    required this.lockedAt,
+    required this.totalLiters,
+    required this.totalAmount,
+  });
+
+  Map<String, dynamic> toMap() {
+    return {
+      'date': date,
+      'locked_at': lockedAt,
+      'total_liters': totalLiters,
+      'total_amount': totalAmount,
+    };
+  }
+
+  factory DailyLock.fromMap(Map<String, dynamic> map) {
+    return DailyLock(
+      date: map['date'] as String,
+      lockedAt: map['locked_at'] as String,
+      totalLiters: (map['total_liters'] as num?)?.toDouble() ?? 0.0,
+      totalAmount: (map['total_amount'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
 class CustomerBillSummary {
   final Customer customer;
-  final List<DeliveryEntry> deliveries;
-  final List<PaymentEntry> payments;
-  final int daysDelivered;
   final double totalLiters;
+  final int daysDelivered;
   final double deliveryTotal;
   final double totalPaid;
   final double netDue;
+  final List<DeliveryEntry> deliveries;
 
   const CustomerBillSummary({
     required this.customer,
-    required this.deliveries,
-    required this.payments,
-    required this.daysDelivered,
     required this.totalLiters,
+    required this.daysDelivered,
     required this.deliveryTotal,
     required this.totalPaid,
     required this.netDue,
+    required this.deliveries,
   });
+
+  bool get isPaid => netDue <= 0.5 && (deliveryTotal > 0 || customer.openingBalance > 0);
+  bool get isOverdue {
+    final now = DateTime.now();
+    return netDue > 0.5 && now.day > 10;
+  }
+}
+
+class MonthlyEarningsSummary {
+  final double totalBilled;
+  final double totalCollected;
+  final double cashCollected;
+  final double upiCollected;
+  final double pendingDue;
+  final double farmExpenses;
+  final double totalYieldLiters;
+  final List<Map<String, dynamic>> recentPayments;
+
+  const MonthlyEarningsSummary({
+    required this.totalBilled,
+    required this.totalCollected,
+    required this.cashCollected,
+    required this.upiCollected,
+    required this.pendingDue,
+    required this.farmExpenses,
+    required this.totalYieldLiters,
+    required this.recentPayments,
+  });
+
+  double get netProfit => totalCollected - farmExpenses;
+  double get costPerLiter => totalYieldLiters > 0 ? farmExpenses / totalYieldLiters : 0.0;
+}
+
+class Buffalo {
+  final int? id;
+  final String name;
+  final String tagId; // Optional NFC / ear tag
+  final String breed;
+  final String status; // 'Milking', 'Dry', 'Pregnant', 'Heifer'
+  final String notes;
+
+  const Buffalo({
+    this.id,
+    required this.name,
+    this.tagId = '',
+    this.breed = 'Murrah',
+    this.status = 'Milking',
+    this.notes = '',
+  });
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'name': name,
+        'tag_id': tagId,
+        'breed': breed,
+        'status': status,
+        'notes': notes,
+      };
+
+  factory Buffalo.fromMap(Map<String, dynamic> map) => Buffalo(
+        id: map['id'] as int?,
+        name: map['name'] as String,
+        tagId: map['tag_id'] as String? ?? '',
+        breed: map['breed'] as String? ?? 'Murrah',
+        status: map['status'] as String? ?? 'Milking',
+        notes: map['notes'] as String? ?? '',
+      );
+}
+
+class MilkYieldEntry {
+  final int? id;
+  final int? buffaloId;
+  final String date; // YYYY-MM-DD
+  final String shift; // 'morning', 'evening'
+  final double liters;
+  final String note;
+
+  const MilkYieldEntry({
+    this.id,
+    this.buffaloId,
+    required this.date,
+    this.shift = 'morning',
+    required this.liters,
+    this.note = '',
+  });
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'buffalo_id': buffaloId,
+        'date': date,
+        'shift': shift,
+        'liters': liters,
+        'note': note,
+      };
+
+  factory MilkYieldEntry.fromMap(Map<String, dynamic> map) => MilkYieldEntry(
+        id: map['id'] as int?,
+        buffaloId: map['buffalo_id'] as int?,
+        date: map['date'] as String,
+        shift: map['shift'] as String? ?? 'morning',
+        liters: (map['liters'] as num?)?.toDouble() ?? 0.0,
+        note: map['note'] as String? ?? '',
+      );
+}
+
+class FodderItem {
+  final int? id;
+  final String name;
+  final String unit;
+  final double quantity;
+  final double dailyUsage;
+  final double lowThreshold;
+  final String updatedAt;
+
+  const FodderItem({
+    this.id,
+    required this.name,
+    this.unit = 'kg',
+    required this.quantity,
+    this.dailyUsage = 10.0,
+    this.lowThreshold = 25.0,
+    required this.updatedAt,
+  });
+
+  double get daysLeft => dailyUsage > 0 ? quantity / dailyUsage : 999.0;
+  bool get isLowStock => quantity <= lowThreshold || daysLeft <= 3.0;
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'name': name,
+        'unit': unit,
+        'quantity': quantity,
+        'daily_usage': dailyUsage,
+        'low_threshold': lowThreshold,
+        'updated_at': updatedAt,
+      };
+
+  factory FodderItem.fromMap(Map<String, dynamic> map) => FodderItem(
+        id: map['id'] as int?,
+        name: map['name'] as String,
+        unit: map['unit'] as String? ?? 'kg',
+        quantity: (map['quantity'] as num?)?.toDouble() ?? 0.0,
+        dailyUsage: (map['daily_usage'] as num?)?.toDouble() ?? 10.0,
+        lowThreshold: (map['low_threshold'] as num?)?.toDouble() ?? 25.0,
+        updatedAt: map['updated_at'] as String? ?? '',
+      );
+}
+
+class FarmExpense {
+  final int? id;
+  final String date;
+  final String category;
+  final double amount;
+  final String note;
+
+  const FarmExpense({
+    this.id,
+    required this.date,
+    required this.category,
+    required this.amount,
+    this.note = '',
+  });
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'date': date,
+        'category': category,
+        'amount': amount,
+        'note': note,
+      };
+
+  factory FarmExpense.fromMap(Map<String, dynamic> map) => FarmExpense(
+        id: map['id'] as int?,
+        date: map['date'] as String,
+        category: map['category'] as String? ?? 'Feed/Fodder',
+        amount: (map['amount'] as num?)?.toDouble() ?? 0.0,
+        note: map['note'] as String? ?? '',
+      );
+}
+
+class DailyYieldPoint {
+  final String date;
+  final String label;
+  final double morningLiters;
+  final double eveningLiters;
+
+  const DailyYieldPoint({
+    required this.date,
+    required this.label,
+    required this.morningLiters,
+    required this.eveningLiters,
+  });
+
+  double get total => morningLiters + eveningLiters;
 }
 EOF
 
-echo "=== Writing lib/core/db/database_helper.dart ==="
+echo "=== Writing lib/core/db/database_helper.dart (v3 migration-safe) ==="
 cat << 'EOF' > lib/core/db/database_helper.dart
+import 'package:intl/intl.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/dairy_models.dart';
@@ -500,7 +752,7 @@ class DatabaseHelper {
     final path = await getDatabaseFilePath();
     return openDatabase(
       path,
-      version: 2,
+      version: 3,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE customers (
@@ -512,6 +764,8 @@ class DatabaseHelper {
             rate_per_liter REAL NOT NULL DEFAULT 70.0,
             milk_type TEXT NOT NULL DEFAULT 'Buffalo',
             shift TEXT NOT NULL DEFAULT 'morning',
+            container_type TEXT NOT NULL DEFAULT 'Glass Bottle',
+            bottles_owed INTEGER NOT NULL DEFAULT 0,
             is_paused INTEGER NOT NULL DEFAULT 0,
             resume_date TEXT,
             latitude REAL,
@@ -555,29 +809,81 @@ class DatabaseHelper {
             total_amount REAL NOT NULL
           )
         ''');
+
+        await _createFarmTables(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
-          try {
-            await db.execute("ALTER TABLE customers ADD COLUMN shift TEXT NOT NULL DEFAULT 'morning'");
-          } catch (_) {}
-          try {
-            await db.execute("ALTER TABLE customers ADD COLUMN is_paused INTEGER NOT NULL DEFAULT 0");
-          } catch (_) {}
-          try {
-            await db.execute("ALTER TABLE customers ADD COLUMN resume_date TEXT");
-          } catch (_) {}
-          try {
-            await db.execute("ALTER TABLE deliveries ADD COLUMN shift TEXT NOT NULL DEFAULT 'morning'");
-          } catch (_) {}
-          try {
-            await db.execute("ALTER TABLE deliveries ADD COLUMN note TEXT NOT NULL DEFAULT ''");
-          } catch (_) {}
+          for (final sql in [
+            "ALTER TABLE customers ADD COLUMN shift TEXT NOT NULL DEFAULT 'morning'",
+            "ALTER TABLE customers ADD COLUMN is_paused INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE customers ADD COLUMN resume_date TEXT",
+            "ALTER TABLE deliveries ADD COLUMN shift TEXT NOT NULL DEFAULT 'morning'",
+            "ALTER TABLE deliveries ADD COLUMN note TEXT NOT NULL DEFAULT ''",
+          ]) {
+            try { await db.execute(sql); } catch (_) {}
+          }
+        }
+        if (oldVersion < 3) {
+          for (final sql in [
+            "ALTER TABLE customers ADD COLUMN container_type TEXT NOT NULL DEFAULT 'Glass Bottle'",
+            "ALTER TABLE customers ADD COLUMN bottles_owed INTEGER NOT NULL DEFAULT 0",
+          ]) {
+            try { await db.execute(sql); } catch (_) {}
+          }
+          await _createFarmTables(db);
         }
       },
     );
   }
 
+  Future<void> _createFarmTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS buffaloes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        tag_id TEXT NOT NULL DEFAULT '',
+        breed TEXT NOT NULL DEFAULT 'Murrah',
+        status TEXT NOT NULL DEFAULT 'Milking',
+        notes TEXT NOT NULL DEFAULT ''
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS milk_yields (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        buffalo_id INTEGER,
+        date TEXT NOT NULL,
+        shift TEXT NOT NULL DEFAULT 'morning',
+        liters REAL NOT NULL,
+        note TEXT NOT NULL DEFAULT ''
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS fodder_stock (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        unit TEXT NOT NULL DEFAULT 'kg',
+        quantity REAL NOT NULL DEFAULT 0,
+        daily_usage REAL NOT NULL DEFAULT 10,
+        low_threshold REAL NOT NULL DEFAULT 25,
+        updated_at TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS farm_expenses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'Feed/Fodder',
+        amount REAL NOT NULL,
+        note TEXT NOT NULL DEFAULT ''
+      )
+    ''');
+  }
+
+  // ---- CUSTOMERS ----
   Future<List<Customer>> getCustomers() async {
     final db = await database;
     final rows = await db.query('customers', orderBy: 'name ASC');
@@ -598,12 +904,15 @@ class DatabaseHelper {
 
   Future<int> updateCustomer(Customer customer) async {
     final db = await database;
-    return db.update(
-      'customers',
-      customer.toMap(),
-      where: 'id = ?',
-      whereArgs: [customer.id],
-    );
+    return db.update('customers', customer.toMap(), where: 'id = ?', whereArgs: [customer.id]);
+  }
+
+  Future<void> adjustCustomerBottles(int customerId, int delta) async {
+    final c = await getCustomerById(customerId);
+    if (c == null) return;
+    final next = (c.bottlesOwed + delta) < 0 ? 0 : (c.bottlesOwed + delta);
+    final db = await database;
+    await db.update('customers', {'bottles_owed': next}, where: 'id = ?', whereArgs: [customerId]);
   }
 
   Future<int> deleteCustomer(int id) async {
@@ -613,168 +922,314 @@ class DatabaseHelper {
     return db.delete('customers', where: 'id = ?', whereArgs: [id]);
   }
 
+  // ---- DELIVERIES ----
   Future<Map<int, DeliveryEntry>> getDeliveriesForDate(String date, {String? shift}) async {
     final db = await database;
     final rows = shift != null
         ? await db.query('deliveries', where: 'date = ? AND shift = ?', whereArgs: [date, shift])
         : await db.query('deliveries', where: 'date = ?', whereArgs: [date]);
-    final result = <int, DeliveryEntry>{};
+    final map = <int, DeliveryEntry>{};
     for (final row in rows) {
       final entry = DeliveryEntry.fromMap(row);
-      result[entry.customerId] = entry;
+      map[entry.customerId] = entry;
     }
-    return result;
+    return map;
   }
 
   Future<void> upsertDelivery(DeliveryEntry entry) async {
     final db = await database;
-    await db.insert(
+    await db.insert('deliveries', entry.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> deleteDelivery(int customerId, String date, String shift) async {
+    final db = await database;
+    await db.delete(
       'deliveries',
-      entry.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      where: 'customer_id = ? AND date = ? AND shift = ?',
+      whereArgs: [customerId, date, shift],
     );
   }
 
-  Future<int> recordPayment(PaymentEntry payment) async {
+  // ---- PAYMENTS ----
+  Future<int> insertPayment(PaymentEntry payment) async {
     final db = await database;
     return db.insert('payments', payment.toMap());
   }
 
-  Future<List<CustomerBillSummary>> getMonthlyBillSummaries(String yearMonth) async {
+  Future<List<CustomerBillSummary>> getMonthlyBills(String monthPrefix) async {
     final db = await database;
     final customers = await getCustomers();
     final summaries = <CustomerBillSummary>[];
 
-    for (final customer in customers) {
+    for (final c in customers) {
       final delRows = await db.query(
         'deliveries',
         where: 'customer_id = ? AND date LIKE ? AND delivered = 1',
-        whereArgs: [customer.id, '$yearMonth%'],
+        whereArgs: [c.id, '$monthPrefix%'],
         orderBy: 'date ASC, shift ASC',
       );
-
-      final deliveries = delRows.map((r) => DeliveryEntry.fromMap(r)).toList();
-      double totalLiters = 0.0;
-      double deliveryTotal = 0.0;
-      for (final d in deliveries) {
-        totalLiters += d.liters;
-        deliveryTotal += d.liters * d.ratePerLiter;
-      }
-
       final payRows = await db.query(
         'payments',
         where: 'customer_id = ? AND date LIKE ?',
-        whereArgs: [customer.id, '$yearMonth%'],
-        orderBy: 'date ASC',
+        whereArgs: [c.id, '$monthPrefix%'],
       );
 
-      final payments = payRows.map((r) => PaymentEntry.fromMap(r)).toList();
-      double totalPaid = 0.0;
-      for (final p in payments) {
-        totalPaid += p.amount;
+      final entries = delRows.map((e) => DeliveryEntry.fromMap(e)).toList();
+      double liters = 0;
+      double total = 0;
+      for (final d in entries) {
+        liters += d.liters;
+        total += d.liters * d.ratePerLiter;
       }
 
-      final netDue = (customer.openingBalance + deliveryTotal - totalPaid);
-      summaries.add(
-        CustomerBillSummary(
-          customer: customer,
-          deliveries: deliveries,
-          payments: payments,
-          daysDelivered: deliveries.length,
-          totalLiters: totalLiters,
-          deliveryTotal: deliveryTotal,
-          totalPaid: totalPaid,
-          netDue: netDue < 0 ? 0.0 : netDue,
-        ),
-      );
-    }
+      double paid = 0;
+      for (final p in payRows) {
+        paid += (p['amount'] as num?)?.toDouble() ?? 0;
+      }
 
+      final net = c.openingBalance + total - paid;
+      summaries.add(CustomerBillSummary(
+        customer: c,
+        totalLiters: liters,
+        daysDelivered: entries.length,
+        deliveryTotal: total,
+        totalPaid: paid,
+        netDue: net < 0 ? 0 : net,
+        deliveries: entries,
+      ));
+    }
     return summaries;
   }
 
-  Future<bool> isDayLocked(String date) async {
+  Future<MonthlyEarningsSummary> getMonthlyEarnings(String monthPrefix) async {
     final db = await database;
-    final rows = await db.query('daily_locks', where: 'date = ?', whereArgs: [date]);
-    return rows.isNotEmpty;
-  }
-
-  Future<void> lockDay({
-    required String date,
-    required double totalLiters,
-    required double totalAmount,
-  }) async {
-    final db = await database;
-    await db.insert(
-      'daily_locks',
-      {
-        'date': date,
-        'locked_at': DateTime.now().toIso8601String(),
-        'total_liters': totalLiters,
-        'total_amount': totalAmount,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-  }
-
-  Future<void> unlockDay(String date) async {
-    final db = await database;
-    await db.delete('daily_locks', where: 'date = ?', whereArgs: [date]);
-  }
-
-  Future<Map<String, dynamic>> getMonthlyEarnings(String yearMonth) async {
-    final db = await database;
-    final summaries = await getMonthlyBillSummaries(yearMonth);
-    double totalBilled = 0.0;
-    double totalPending = 0.0;
-    double totalLiters = 0.0;
-    for (final s in summaries) {
-      totalBilled += s.deliveryTotal;
-      totalPending += s.netDue;
-      totalLiters += s.totalLiters;
+    final bills = await getMonthlyBills(monthPrefix);
+    double totalBilled = 0;
+    double pendingDue = 0;
+    for (final b in bills) {
+      totalBilled += b.customer.openingBalance + b.deliveryTotal;
+      pendingDue += b.netDue;
     }
 
-    final payRows = await db.query(
-      'payments',
-      where: 'date LIKE ?',
-      whereArgs: ['$yearMonth%'],
-      orderBy: 'date DESC, id DESC',
-    );
-    double cashCollected = 0.0;
-    double upiCollected = 0.0;
+    final payRows = await db.rawQuery('''
+      SELECT p.id, p.date, p.amount, p.mode, p.note, c.name AS customer_name
+      FROM payments p
+      LEFT JOIN customers c ON c.id = p.customer_id
+      WHERE p.date LIKE ?
+      ORDER BY p.date DESC, p.id DESC
+      LIMIT 40
+    ''', ['$monthPrefix%']);
+
+    double totalCollected = 0;
+    double cashCollected = 0;
+    double upiCollected = 0;
     for (final row in payRows) {
-      final amt = (row['amount'] as num?)?.toDouble() ?? 0.0;
-      final mode = (row['mode'] as String? ?? 'UPI').toUpperCase();
-      if (mode == 'CASH') {
+      final amt = (row['amount'] as num?)?.toDouble() ?? 0;
+      final mode = (row['mode'] as String? ?? 'UPI').toLowerCase();
+      totalCollected += amt;
+      if (mode == 'cash') {
         cashCollected += amt;
       } else {
         upiCollected += amt;
       }
     }
 
-    final customerMap = {for (final s in summaries) s.customer.id: s.customer.name};
-    final recentPayments = payRows.map((row) {
-      return {
-        'customerName': customerMap[row['customer_id']] ?? 'Customer',
-        'date': row['date'] as String? ?? '',
-        'amount': (row['amount'] as num?)?.toDouble() ?? 0.0,
-        'mode': row['mode'] as String? ?? 'UPI',
-      };
-    }).toList();
+    final expTotal = await getMonthlyExpenseTotal(monthPrefix);
+    final yieldTotal = await getMonthlyYieldTotal(monthPrefix);
 
-    return {
-      'totalBilled': totalBilled,
-      'totalPending': totalPending,
-      'totalLiters': totalLiters,
-      'cashCollected': cashCollected,
-      'upiCollected': upiCollected,
-      'totalCollected': cashCollected + upiCollected,
-      'recentPayments': recentPayments,
-    };
+    return MonthlyEarningsSummary(
+      totalBilled: totalBilled,
+      totalCollected: totalCollected,
+      cashCollected: cashCollected,
+      upiCollected: upiCollected,
+      pendingDue: pendingDue,
+      farmExpenses: expTotal,
+      totalYieldLiters: yieldTotal,
+      recentPayments: payRows,
+    );
+  }
+
+  Future<String> buildMonthlyCsv(String monthPrefix) async {
+    final bills = await getMonthlyBills(monthPrefix);
+    final buf = StringBuffer()
+      ..writeln('Customer,Phone,Shift,Container,Bottles Owed,Entries,Total Liters,Milk Total,Opening Balance,Paid,Net Due');
+    for (final b in bills) {
+      final c = b.customer;
+      buf.writeln(
+        '"${c.name.replaceAll('"', '""')}",'
+        '"${c.phone}",'
+        '${c.shift},'
+        '"${c.containerType}",'
+        '${c.bottlesOwed},'
+        '${b.daysDelivered},'
+        '${b.totalLiters.toStringAsFixed(2)},'
+        '${b.deliveryTotal.toStringAsFixed(2)},'
+        '${c.openingBalance.toStringAsFixed(2)},'
+        '${b.totalPaid.toStringAsFixed(2)},'
+        '${b.netDue.toStringAsFixed(2)}',
+      );
+    }
+    return buf.toString();
+  }
+
+  // ---- LOCKS ----
+  Future<DailyLock?> getLockForDate(String date) async {
+    final db = await database;
+    final rows = await db.query('daily_locks', where: 'date = ?', whereArgs: [date]);
+    if (rows.isEmpty) return null;
+    return DailyLock.fromMap(rows.first);
+  }
+
+  Future<void> saveDailyLock(DailyLock lock) async {
+    final db = await database;
+    await db.insert('daily_locks', lock.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> deleteDailyLock(String date) async {
+    final db = await database;
+    await db.delete('daily_locks', where: 'date = ?', whereArgs: [date]);
+  }
+
+  Future<Map<String, double>> getDayTotals(String date) async {
+    final db = await database;
+    final rows = await db.query('deliveries', where: 'date = ? AND delivered = 1', whereArgs: [date]);
+    double liters = 0;
+    double amount = 0;
+    for (final r in rows) {
+      final l = (r['liters'] as num?)?.toDouble() ?? 0;
+      final rate = (r['rate_per_liter'] as num?)?.toDouble() ?? 0;
+      liters += l;
+      amount += l * rate;
+    }
+    return {'liters': liters, 'amount': amount};
+  }
+
+  // ---- FARM: BUFFALOES ----
+  Future<List<Buffalo>> getBuffaloes() async {
+    final db = await database;
+    final rows = await db.query('buffaloes', orderBy: 'name ASC');
+    return rows.map((e) => Buffalo.fromMap(e)).toList();
+  }
+
+  Future<int> insertBuffalo(Buffalo b) async {
+    final db = await database;
+    return db.insert('buffaloes', b.toMap());
+  }
+
+  Future<int> updateBuffalo(Buffalo b) async {
+    final db = await database;
+    return db.update('buffaloes', b.toMap(), where: 'id = ?', whereArgs: [b.id]);
+  }
+
+  Future<int> deleteBuffalo(int id) async {
+    final db = await database;
+    return db.delete('buffaloes', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ---- FARM: MILK YIELDS ----
+  Future<int> insertMilkYield(MilkYieldEntry entry) async {
+    final db = await database;
+    return db.insert('milk_yields', entry.toMap());
+  }
+
+  Future<double> getDayYieldTotal(String date) async {
+    final db = await database;
+    final res = await db.rawQuery(
+      'SELECT COALESCE(SUM(liters), 0) AS total FROM milk_yields WHERE date = ?',
+      [date],
+    );
+    return (res.first['total'] as num?)?.toDouble() ?? 0.0;
+  }
+
+  Future<double> getMonthlyYieldTotal(String monthPrefix) async {
+    final db = await database;
+    final res = await db.rawQuery(
+      'SELECT COALESCE(SUM(liters), 0) AS total FROM milk_yields WHERE date LIKE ?',
+      ['$monthPrefix%'],
+    );
+    return (res.first['total'] as num?)?.toDouble() ?? 0.0;
+  }
+
+  Future<List<DailyYieldPoint>> getLast7DaysYields() async {
+    final db = await database;
+    final now = DateTime.now();
+    final points = <DailyYieldPoint>[];
+    for (int i = 6; i >= 0; i--) {
+      final d = now.subtract(Duration(days: i));
+      final key = DateFormat('yyyy-MM-dd').format(d);
+      final label = DateFormat('E').format(d);
+      final rows = await db.query('milk_yields', where: 'date = ?', whereArgs: [key]);
+      double am = 0;
+      double pm = 0;
+      for (final r in rows) {
+        final l = (r['liters'] as num?)?.toDouble() ?? 0.0;
+        if ((r['shift'] as String? ?? 'morning') == 'evening') {
+          pm += l;
+        } else {
+          am += l;
+        }
+      }
+      points.add(DailyYieldPoint(date: key, label: label, morningLiters: am, eveningLiters: pm));
+    }
+    return points;
+  }
+
+  // ---- FARM: FODDER STOCK ----
+  Future<List<FodderItem>> getFodderItems() async {
+    final db = await database;
+    final rows = await db.query('fodder_stock', orderBy: 'name ASC');
+    return rows.map((e) => FodderItem.fromMap(e)).toList();
+  }
+
+  Future<int> insertFodder(FodderItem item) async {
+    final db = await database;
+    return db.insert('fodder_stock', item.toMap());
+  }
+
+  Future<int> updateFodder(FodderItem item) async {
+    final db = await database;
+    return db.update('fodder_stock', item.toMap(), where: 'id = ?', whereArgs: [item.id]);
+  }
+
+  Future<int> deleteFodder(int id) async {
+    final db = await database;
+    return db.delete('fodder_stock', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ---- FARM: EXPENSES ----
+  Future<List<FarmExpense>> getExpensesForMonth(String monthPrefix) async {
+    final db = await database;
+    final rows = await db.query(
+      'farm_expenses',
+      where: 'date LIKE ?',
+      whereArgs: ['$monthPrefix%'],
+      orderBy: 'date DESC, id DESC',
+    );
+    return rows.map((e) => FarmExpense.fromMap(e)).toList();
+  }
+
+  Future<double> getMonthlyExpenseTotal(String monthPrefix) async {
+    final db = await database;
+    final res = await db.rawQuery(
+      'SELECT COALESCE(SUM(amount), 0) AS total FROM farm_expenses WHERE date LIKE ?',
+      ['$monthPrefix%'],
+    );
+    return (res.first['total'] as num?)?.toDouble() ?? 0.0;
+  }
+
+  Future<int> insertExpense(FarmExpense e) async {
+    final db = await database;
+    return db.insert('farm_expenses', e.toMap());
+  }
+
+  Future<int> deleteExpense(int id) async {
+    final db = await database;
+    return db.delete('farm_expenses', where: 'id = ?', whereArgs: [id]);
   }
 }
 EOF
 
-echo "=== Writing lib/core/services/settings_service.dart ==="
+echo "=== Writing lib/core/services/settings_service.dart (v2.0) ==="
 cat << 'EOF' > lib/core/services/settings_service.dart
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -786,6 +1241,7 @@ class SettingsService {
   static const _upiIdKey = 'upi_id';
   static const _dairyNameKey = 'dairy_name';
   static const _defaultRateKey = 'default_rate';
+  static const _bottleDepositKey = 'bottle_deposit';
   static const _darkModeKey = 'dark_mode_amoled';
   static const _reminderEnabledKey = 'daily_reminder_enabled';
   static const _eveningShiftKey = 'evening_shift_enabled';
@@ -794,6 +1250,9 @@ class SettingsService {
   static const _cowMooAlertKey = 'cow_moo_alert_enabled';
   static const _lastNotifNoteKey = 'last_notification_note';
   static const _lastNotifNoteTimeKey = 'last_notification_note_time';
+  static const _homeLatKey = 'home_farm_lat';
+  static const _homeLngKey = 'home_farm_lng';
+  static const _returnToFarmKey = 'return_to_farm';
 
   final ValueNotifier<bool> isDarkMode = ValueNotifier<bool>(false);
   final ValueNotifier<bool> eveningShiftEnabled = ValueNotifier<bool>(false);
@@ -818,7 +1277,7 @@ class SettingsService {
 
   Future<int> getMorningCutoffHour() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getInt(_morningCutoffHourKey) ?? 9; // 9:00 AM default
+    return prefs.getInt(_morningCutoffHourKey) ?? 9;
   }
 
   Future<void> setMorningCutoffHour(int hour) async {
@@ -828,7 +1287,7 @@ class SettingsService {
 
   Future<int> getEveningStartHour() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getInt(_eveningStartHourKey) ?? 18; // 6:00 PM default
+    return prefs.getInt(_eveningStartHourKey) ?? 18;
   }
 
   Future<void> setEveningStartHour(int hour) async {
@@ -876,6 +1335,42 @@ class SettingsService {
     await prefs.setDouble(_defaultRateKey, rate);
   }
 
+  Future<double> getBottleDeposit() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getDouble(_bottleDepositKey) ?? 50.0;
+  }
+
+  Future<void> setBottleDeposit(double deposit) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_bottleDepositKey, deposit);
+  }
+
+  Future<double?> getHomeLat() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getDouble(_homeLatKey);
+  }
+
+  Future<double?> getHomeLng() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getDouble(_homeLngKey);
+  }
+
+  Future<void> setHomePin(double lat, double lng) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_homeLatKey, lat);
+    await prefs.setDouble(_homeLngKey, lng);
+  }
+
+  Future<bool> isReturnToFarmEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_returnToFarmKey) ?? false;
+  }
+
+  Future<void> setReturnToFarmEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_returnToFarmKey, value);
+  }
+
   Future<bool> isReminderEnabled() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getBool(_reminderEnabledKey) ?? false;
@@ -902,11 +1397,12 @@ class SettingsService {
 }
 EOF
 
-echo "=== Writing lib/core/services/dairy_engine.dart ==="
+echo "=== Writing lib/core/services/dairy_engine.dart (v2.0) ==="
 cat << 'EOF' > lib/core/services/dairy_engine.dart
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../db/database_helper.dart';
@@ -961,6 +1457,9 @@ class DairyEngine {
     if (summary.totalPaid > 0) {
       buffer.writeln('Paid: -Rs. ${summary.totalPaid.toStringAsFixed(2)}');
     }
+    if (summary.customer.containerType == 'Glass Bottle' && summary.customer.bottlesOwed > 0) {
+      buffer.writeln('Glass Bottles Owed: ${summary.customer.bottlesOwed}');
+    }
 
     buffer
       ..writeln('*Net Payable: Rs. ${billAmount.toStringAsFixed(2)}*')
@@ -983,11 +1482,25 @@ class DairyEngine {
     return buffer.toString();
   }
 
+  static String buildPaymentReminderMessage({
+    required String dairyName,
+    required CustomerBillSummary summary,
+    required String monthLabel,
+  }) {
+    final buf = StringBuffer()
+      ..writeln('Namaste ${summary.customer.name},')
+      ..writeln('Friendly reminder from *$dairyName* regarding your $monthLabel milk bill.')
+      ..writeln('Pending Amount: *Rs. ${summary.netDue.toStringAsFixed(2)}*');
+    if (summary.customer.containerType == 'Glass Bottle' && summary.customer.bottlesOwed > 0) {
+      buf.writeln('Glass bottles pending return: ${summary.customer.bottlesOwed}');
+    }
+    buf.writeln('Please clear the balance at your convenience. Thank you!');
+    return buf.toString();
+  }
+
   static String normalizePhoneForWhatsApp(String rawPhone) {
     final digits = rawPhone.replaceAll(RegExp(r'[^0-9]'), '');
-    if (digits.length == 10) {
-      return '91$digits';
-    }
+    if (digits.length == 10) return '91$digits';
     return digits;
   }
 
@@ -1038,6 +1551,62 @@ class DairyEngine {
         subject: 'milk_master.db Backup',
       );
     }
+  }
+
+  static Future<void> exportMonthlyCsv(String monthPrefix) async {
+    final csv = await DatabaseHelper.instance.buildMonthlyCsv(monthPrefix);
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/milk_master_$monthPrefix.csv');
+    await file.writeAsString(csv);
+    await Share.shareXFiles(
+      [XFile(file.path)],
+      text: 'Milk Master Monthly Billing Ledger ($monthPrefix)',
+      subject: 'milk_master_$monthPrefix.csv',
+    );
+  }
+
+  /// Parses quick order text notes like "Ravi +500ml", "Sita skip", "Mohan 1L".
+  static Map<String, dynamic>? parseOrderLine(String rawLine, List<Customer> customers) {
+    final line = rawLine.trim();
+    if (line.isEmpty) return null;
+    final lower = line.toLowerCase();
+
+    Customer? match;
+    for (final c in customers) {
+      if (lower.contains(c.name.toLowerCase())) {
+        match = c;
+        break;
+      }
+      final firstName = c.name.split(' ').first.toLowerCase();
+      if (firstName.length >= 3 && lower.contains(firstName)) {
+        match = c;
+        break;
+      }
+    }
+    if (match == null) return null;
+
+    if (lower.contains('skip') || lower.contains('no milk') || lower.contains('cancel') || lower.contains('pause')) {
+      return {'customer': match, 'action': 'skip', 'liters': 0.0, 'note': 'Skipped'};
+    }
+
+    final isExtra = lower.contains('+');
+    double? liters;
+    final mlMatch = RegExp(r'(\d+(?:\.\d+)?)\s*ml').firstMatch(lower);
+    final lMatch = RegExp(r'(\d+(?:\.\d+)?)\s*l\b').firstMatch(lower);
+    if (mlMatch != null) {
+      liters = (double.tryParse(mlMatch.group(1)!) ?? 0) / 1000.0;
+    } else if (lMatch != null) {
+      liters = double.tryParse(lMatch.group(1)!);
+    }
+
+    if (liters == null || liters <= 0) return null;
+    final finalLiters = isExtra ? match.defaultLiters + liters : liters;
+    return {
+      'customer': match,
+      'action': isExtra ? 'extra' : 'set',
+      'liters': finalLiters,
+      'note': isExtra ? 'Extra' : '',
+    };
   }
 }
 EOF
@@ -1277,6 +1846,7 @@ class NotificationService {
 }
 EOF
 
+
 echo "=== Writing lib/core/services/proximity_monitor.dart ==="
 cat << 'EOF' > lib/core/services/proximity_monitor.dart
 import 'dart:async';
@@ -1374,11 +1944,15 @@ class ProximityMonitor {
 }
 EOF
 
-echo "=== Writing lib/features/settings/settings_screen.dart ==="
+
+echo "=== Writing lib/features/settings/settings_screen.dart (v2.0) ==="
 cat << 'EOF' > lib/features/settings/settings_screen.dart
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:intl/intl.dart';
 import '../../core/services/dairy_engine.dart';
 import '../../core/services/notification_service.dart';
+import '../../core/services/proximity_monitor.dart';
 import '../../core/services/settings_service.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -1389,82 +1963,126 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final _upiController = TextEditingController();
   final _dairyController = TextEditingController();
+  final _upiController = TextEditingController();
   final _rateController = TextEditingController();
+  final _depositController = TextEditingController();
+
   bool _darkMode = false;
-  bool _reminderEnabled = false;
-  bool _eveningShiftEnabled = false;
-  int _morningCutoffHour = 9;
-  int _eveningStartHour = 18;
+  bool _eveningShift = false;
   bool _cowMooEnabled = true;
+  bool _reminderEnabled = false;
+  bool _returnToFarm = false;
+  double? _homeLat;
+  double? _homeLng;
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    _loadSettings();
+    _load();
   }
 
-  Future<void> _loadSettings() async {
-    final upi = await SettingsService.instance.getUpiId();
-    final dairy = await SettingsService.instance.getDairyName();
-    final rate = await SettingsService.instance.getDefaultRate();
-    final reminder = await SettingsService.instance.isReminderEnabled();
-    final morningCutoff = await SettingsService.instance.getMorningCutoffHour();
-    final eveningStart = await SettingsService.instance.getEveningStartHour();
-    final cowMoo = await SettingsService.instance.isCowMooAlertEnabled();
+  Future<void> _load() async {
+    final s = SettingsService.instance;
+    final dairy = await s.getDairyName();
+    final upi = await s.getUpiId();
+    final rate = await s.getDefaultRate();
+    final deposit = await s.getBottleDeposit();
+    final moo = await s.isCowMooAlertEnabled();
+    final rem = await s.isReminderEnabled();
+    final retFarm = await s.isReturnToFarmEnabled();
+    final hLat = await s.getHomeLat();
+    final hLng = await s.getHomeLng();
     if (!mounted) return;
     setState(() {
-      _upiController.text = upi;
       _dairyController.text = dairy;
+      _upiController.text = upi;
       _rateController.text = rate.toStringAsFixed(0);
-      _darkMode = SettingsService.instance.isDarkMode.value;
-      _eveningShiftEnabled = SettingsService.instance.eveningShiftEnabled.value;
-      _reminderEnabled = reminder;
-      _morningCutoffHour = morningCutoff;
-      _eveningStartHour = eveningStart;
-      _cowMooEnabled = cowMoo;
+      _depositController.text = deposit.toStringAsFixed(0);
+      _darkMode = s.isDarkMode.value;
+      _eveningShift = s.eveningShiftEnabled.value;
+      _cowMooEnabled = moo;
+      _reminderEnabled = rem;
+      _returnToFarm = retFarm;
+      _homeLat = hLat;
+      _homeLng = hLng;
       _loading = false;
     });
   }
 
-  Future<void> _saveAll() async {
-    await SettingsService.instance.setUpiId(_upiController.text);
-    await SettingsService.instance.setDairyName(_dairyController.text);
-    final parsedRate = double.tryParse(_rateController.text.trim()) ?? 70.0;
-    await SettingsService.instance.setDefaultRate(parsedRate);
+  Future<void> _saveProfile() async {
+    final s = SettingsService.instance;
+    await s.setDairyName(_dairyController.text);
+    await s.setUpiId(_upiController.text);
+    final rate = double.tryParse(_rateController.text.trim()) ?? 70.0;
+    await s.setDefaultRate(rate);
+    final dep = double.tryParse(_depositController.text.trim()) ?? 50.0;
+    await s.setBottleDeposit(dep);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('All settings saved!')),
+      const SnackBar(content: Text('Settings saved!')),
     );
   }
 
-  String _formatHour(int h) {
-    if (h == 0) return '12:00 AM';
-    if (h < 12) return '$h:00 AM';
-    if (h == 12) return '12:00 PM';
-    return '${h - 12}:00 PM';
+  Future<void> _captureHomePin() async {
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Location permission required.')),
+        );
+        return;
+      }
+      final pos = await Geolocator.getCurrentPosition();
+      await SettingsService.instance.setHomePin(pos.latitude, pos.longitude);
+      if (!mounted) return;
+      setState(() {
+        _homeLat = pos.latitude;
+        _homeLng = pos.longitude;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Home / Farm GPS pin saved!')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not read GPS: $e')),
+      );
+    }
   }
 
   @override
   void dispose() {
-    _upiController.dispose();
     _dairyController.dispose();
+    _upiController.dispose();
     _rateController.dispose();
+    _depositController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final monthPrefix = DateFormat('yyyy-MM').format(DateTime.now());
     return Scaffold(
       appBar: AppBar(
         title: const Text('Settings'),
+        actions: [
+          TextButton.icon(
+            onPressed: _saveProfile,
+            icon: const Icon(Icons.save_outlined),
+            label: const Text('Save'),
+          ),
+        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(14),
               children: [
                 Card(
                   child: Padding(
@@ -1472,145 +2090,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Appearance', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                        const SizedBox(height: 6),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          secondary: Icon(
-                            _darkMode ? Icons.dark_mode : Icons.light_mode,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
-                          title: const Text('Pitch-Black AMOLED Dark Mode'),
-                          subtitle: Text(_darkMode ? 'Active: Pure black #000000' : 'Active: Green-tinted light theme'),
-                          value: _darkMode,
-                          onChanged: (val) async {
-                            setState(() => _darkMode = val);
-                            await SettingsService.instance.setDarkMode(val);
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Delivery Shifts & Cow Moo Alert', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                        const SizedBox(height: 8),
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.wb_sunny_outlined),
-                          title: const Text('Morning Delivery Until'),
-                          trailing: DropdownButton<int>(
-                            value: _morningCutoffHour,
-                            items: [7, 8, 9, 10, 11, 12]
-                                .map((h) => DropdownMenuItem(value: h, child: Text(_formatHour(h))))
-                                .toList(),
-                            onChanged: (v) async {
-                              if (v == null) return;
-                              setState(() => _morningCutoffHour = v);
-                              await SettingsService.instance.setMorningCutoffHour(v);
-                            },
-                          ),
-                        ),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          secondary: const Icon(Icons.nights_stay_outlined),
-                          title: const Text('Enable Evening 2nd Shift'),
-                          subtitle: Text('Starts after ${_formatHour(_eveningStartHour)} (kept separate from Morning route)'),
-                          value: _eveningShiftEnabled,
-                          onChanged: (val) async {
-                            setState(() => _eveningShiftEnabled = val);
-                            await SettingsService.instance.setEveningShiftEnabled(val);
-                          },
-                        ),
-                        if (_eveningShiftEnabled)
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: const Icon(Icons.schedule),
-                            title: const Text('Evening Shift Starts At'),
-                            trailing: DropdownButton<int>(
-                              value: _eveningStartHour,
-                              items: [16, 17, 18, 19, 20]
-                                  .map((h) => DropdownMenuItem(value: h, child: Text(_formatHour(h))))
-                                  .toList(),
-                              onChanged: (v) async {
-                                if (v == null) return;
-                                setState(() => _eveningStartHour = v);
-                                await SettingsService.instance.setEveningStartHour(v);
-                              },
-                            ),
-                          ),
-                        const Divider(),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          secondary: const Icon(Icons.volume_up_outlined),
-                          title: const Text('50m Pass-by Cow Moo Alert'),
-                          subtitle: const Text('Alerts if you pass an unmarked customer within 50m'),
-                          value: _cowMooEnabled,
-                          onChanged: (val) async {
-                            setState(() => _cowMooEnabled = val);
-                            await SettingsService.instance.setCowMooAlertEnabled(val);
-                          },
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            await NotificationService.instance.showTestCowMooAlert();
-                          },
-                          icon: const Icon(Icons.notifications_active_outlined),
-                          label: const Text('Test Cow Moo Sound'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Business & UPI QR Setup', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _upiController,
-                          decoration: const InputDecoration(
-                            labelText: 'Your UPI ID (for QR code only)',
-                            hintText: 'e.g. name@okaxis or 9876543210@ybl',
-                            prefixIcon: Icon(Icons.qr_code_2),
-                          ),
-                          keyboardType: TextInputType.emailAddress,
-                        ),
+                        Text('Dairy & Payment', style: Theme.of(context).textTheme.titleMedium),
                         const SizedBox(height: 12),
                         TextField(
                           controller: _dairyController,
                           decoration: const InputDecoration(
-                            labelText: 'Dairy / Business Name',
-                            prefixIcon: Icon(Icons.storefront),
+                            labelText: 'Dairy Name',
+                            prefixIcon: Icon(Icons.storefront_outlined),
                           ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 10),
                         TextField(
-                          controller: _rateController,
+                          controller: _upiController,
                           decoration: const InputDecoration(
-                            labelText: 'Default Rate per Liter (Rs.)',
-                            prefixIcon: Icon(Icons.currency_rupee),
+                            labelText: 'UPI ID (used inside QR code only)',
+                            hintText: 'e.g. yourname@okicici',
+                            prefixIcon: Icon(Icons.qr_code_2),
                           ),
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         ),
-                        const SizedBox(height: 14),
-                        SizedBox(
-                          width: double.infinity,
-                          child: FilledButton.icon(
-                            onPressed: _saveAll,
-                            icon: const Icon(Icons.save),
-                            label: const Text('Save Business & UPI Settings'),
-                          ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _rateController,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                decoration: const InputDecoration(
+                                  labelText: 'Default Rate (₹/L)',
+                                  prefixIcon: Icon(Icons.currency_rupee),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextField(
+                                controller: _depositController,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                decoration: const InputDecoration(
+                                  labelText: 'Bottle Deposit (₹)',
+                                  prefixIcon: Icon(Icons.local_drink_outlined),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -1618,50 +2140,146 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 12),
                 Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('10PM Lock Notification', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          secondary: const Icon(Icons.notifications_active_outlined),
-                          title: const Text('Daily 9:30 PM Reminder'),
-                          subtitle: const Text('Note input, Open, and Remind in 10 min buttons'),
-                          value: _reminderEnabled,
-                          onChanged: (val) async {
-                            setState(() => _reminderEnabled = val);
-                            if (val) {
-                              await NotificationService.instance.scheduleDaily930PmReminder();
-                            } else {
-                              await NotificationService.instance.cancelDailyReminder();
-                            }
-                          },
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            await NotificationService.instance.showTestReminder();
-                          },
-                          icon: const Icon(Icons.notification_important_outlined),
-                          label: const Text('Send Test 9:30 PM Notification'),
-                        ),
-                      ],
-                    ),
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        title: const Text('Pitch-Black AMOLED Dark Mode'),
+                        subtitle: const Text('Saves battery on OLED screens during early rounds'),
+                        secondary: const Icon(Icons.dark_mode_outlined),
+                        value: _darkMode,
+                        onChanged: (v) async {
+                          setState(() => _darkMode = v);
+                          await SettingsService.instance.setDarkMode(v);
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        title: const Text('Enable Evening 2nd Shift (after 6 PM)'),
+                        subtitle: const Text('Separate PM route & customer list from Morning shift'),
+                        secondary: const Icon(Icons.nights_stay_outlined),
+                        value: _eveningShift,
+                        onChanged: (v) async {
+                          setState(() => _eveningShift = v);
+                          await SettingsService.instance.setEveningShiftEnabled(v);
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        title: const Text('Cow Moo Pass-By Alert (50m)'),
+                        subtitle: const Text('Alerts when passing an unmarked pinned house'),
+                        secondary: const Icon(Icons.volume_up_outlined),
+                        value: _cowMooEnabled,
+                        onChanged: (v) async {
+                          setState(() => _cowMooEnabled = v);
+                          await SettingsService.instance.setCowMooAlertEnabled(v);
+                          if (v) {
+                            await ProximityMonitor.instance.start();
+                          }
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        title: const Text('9:30 PM Daily Order Reminder'),
+                        subtitle: const Text('Interactive notification with inline reply & snooze'),
+                        secondary: const Icon(Icons.alarm_outlined),
+                        value: _reminderEnabled,
+                        onChanged: (v) async {
+                          setState(() => _reminderEnabled = v);
+                          await SettingsService.instance.setReminderEnabled(v);
+                          if (v) {
+                            await NotificationService.instance.scheduleDaily930Reminder();
+                          } else {
+                            await NotificationService.instance.cancelDailyReminder();
+                          }
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        title: const Text('Return-to-Farm Route Loop'),
+                        subtitle: const Text('Use Home/Farm GPS pin as route starting point'),
+                        secondary: const Icon(Icons.home_work_outlined),
+                        value: _returnToFarm,
+                        onChanged: (v) async {
+                          setState(() => _returnToFarm = v);
+                          await SettingsService.instance.setReturnToFarmEnabled(v);
+                        },
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 12),
                 Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.cloud_upload_outlined),
-                    title: const Text('Backup Database'),
-                    subtitle: const Text('Share milk_master.db to Google Drive or WhatsApp'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () async {
-                      await DairyEngine.backupDatabase();
-                    },
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.my_location),
+                        title: const Text('Home / Farm GPS Pin'),
+                        subtitle: Text(
+                          (_homeLat != null && _homeLng != null)
+                              ? '${_homeLat!.toStringAsFixed(5)}, ${_homeLng!.toStringAsFixed(5)}'
+                              : 'Tap to save current GPS as route start',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _captureHomePin,
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.volume_up),
+                        title: const Text('Test Cow Moo Sound'),
+                        onTap: () async {
+                          await NotificationService.instance.showCowMooPassByAlert(
+                            customerId: 0,
+                            customerName: 'Test Customer',
+                            qtyLabel: '500 ml',
+                            shift: 'morning',
+                          );
+                        },
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.notification_important_outlined),
+                        title: const Text('Send Test 9:30 PM Notification'),
+                        onTap: () async {
+                          await NotificationService.instance.showTestReminder();
+                        },
+                      ),
+                    ],
                   ),
                 ),
+                const SizedBox(height: 12),
+                Card(
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.cloud_upload_outlined),
+                        title: const Text('Backup SQLite Database'),
+                        subtitle: const Text('Share milk_master.db to Drive or WhatsApp'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          await DairyEngine.backupDatabase();
+                        },
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.table_chart_outlined),
+                        title: const Text('Export Monthly CSV Ledger'),
+                        subtitle: Text('Share billing summary for $monthPrefix'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          await DairyEngine.exportMonthlyCsv(monthPrefix);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Center(
+                  child: Text(
+                    'Milk Master v2.0.0 • Offline Solo Dairy OS',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                const SizedBox(height: 20),
               ],
             ),
     );
@@ -1686,6 +2304,7 @@ class DeliveriesTab extends StatefulWidget {
 }
 
 class _DeliveriesTabState extends State<DeliveriesTab> {
+  double _todayFarmYield = 0.0;
   DateTime _selectedDate = DateTime.now();
   String _activeShift = 'morning';
   String _searchQuery = '';
@@ -1708,6 +2327,8 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
   Future<void> _loadData() async {
     setState(() => _loading = true);
     final customers = await DatabaseHelper.instance.getCustomers();
+    final fy = await DatabaseHelper.instance.getDayYieldTotal(_dateKey);
+    if (mounted) { setState(() { _todayFarmYield = fy; }); }
     final deliveries = await DatabaseHelper.instance.getDeliveriesForDate(_dateKey, shift: _activeShift);
     final locked = await DatabaseHelper.instance.isDayLocked(_dateKey);
     if (!mounted) return;
@@ -2134,7 +2755,7 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
               borderRadius: BorderRadius.circular(10),
             ),
             child: Text(
-              'Load Sheet: Buffalo ${formatMilkQty(loadBuffalo)} • Cow ${formatMilkQty(loadCow)}${loadMixed > 0 ? " • Mixed ${formatMilkQty(loadMixed)}" : ""}',
+              'Load Sheet: Buffalo ${formatMilkQty(loadBuffalo)} • Cow ${formatMilkQty(loadCow)}${loadMixed > 0 ? " • Mixed ${formatMilkQty(loadMixed)}" : ""}${_todayFarmYield > 0 ? " | Yield: ${formatMilkQty(_todayFarmYield)}" : ""}',
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
               textAlign: TextAlign.center,
             ),
@@ -2417,6 +3038,7 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
 }
 EOF
 
+
 echo "=== Writing lib/features/billing/bill_qr_sheet.dart ==="
 cat << 'EOF' > lib/features/billing/bill_qr_sheet.dart
 import 'dart:io';
@@ -2693,261 +3315,1074 @@ class _BillQrSheetState extends State<BillQrSheet> {
 }
 EOF
 
-echo "=== Writing lib/features/billing/billing_tab.dart ==="
-cat << 'EOF' > lib/features/billing/billing_tab.dart
+
+echo "=== Writing lib/features/billing/finance_tab.dart (Bills, QR, Overdue, CSV & P&L) ==="
+cat << 'EOF' > lib/features/billing/finance_tab.dart
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/db/database_helper.dart';
 import '../../core/models/dairy_models.dart';
+import '../../core/services/dairy_engine.dart';
 import '../../core/services/settings_service.dart';
 import '../settings/settings_screen.dart';
 import 'bill_qr_sheet.dart';
 
-class BillingTab extends StatefulWidget {
-  const BillingTab({super.key});
+class FinanceTab extends StatefulWidget {
+  const FinanceTab({super.key});
 
   @override
-  State<BillingTab> createState() => _BillingTabState();
+  State<FinanceTab> createState() => _FinanceTabState();
 }
 
-class _BillingTabState extends State<BillingTab> {
-  DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
-  List<CustomerBillSummary> _summaries = [];
-  String _upiId = '';
+class _FinanceTabState extends State<FinanceTab> {
+  int _mode = 0; // 0: Bills & QR, 1: Earnings & P&L
+  String _filter = 'All'; // All, Unpaid, Overdue, Paid
+  DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month, 1);
+  List<CustomerBillSummary> _bills = [];
+  MonthlyEarningsSummary? _earnings;
   bool _loading = true;
 
-  String get _yearMonth => DateFormat('yyyy-MM').format(_selectedMonth);
+  String get _monthPrefix => DateFormat('yyyy-MM').format(_selectedMonth);
   String get _monthLabel => DateFormat('MMMM yyyy').format(_selectedMonth);
 
   @override
   void initState() {
     super.initState();
-    _loadBills();
+    _load();
   }
 
-  Future<void> _loadBills() async {
-    setState(() => _loading = true);
-    final summaries = await DatabaseHelper.instance.getMonthlyBillSummaries(_yearMonth);
-    final upiId = await SettingsService.instance.getUpiId();
+  Future<void> _load() async {
+    final bills = await DatabaseHelper.instance.getMonthlyBills(_monthPrefix);
+    final earnings = await DatabaseHelper.instance.getMonthlyEarnings(_monthPrefix);
     if (!mounted) return;
     setState(() {
-      _summaries = summaries;
-      _upiId = upiId;
+      _bills = bills;
+      _earnings = earnings;
       _loading = false;
     });
   }
 
-  Future<void> _recordPaymentDialog(CustomerBillSummary summary) async {
-    final ctrl = TextEditingController(text: summary.netDue.toStringAsFixed(0));
+  Future<void> _recordPayment(CustomerBillSummary b) async {
+    final amtCtrl = TextEditingController(text: b.netDue.toStringAsFixed(0));
+    final noteCtrl = TextEditingController();
     String mode = 'UPI';
-    final saved = await showDialog<bool>(
+
+    await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          title: Text('Record Payment - ${summary.customer.name}'),
+        builder: (ctx, setS) => AlertDialog(
+          title: Text('Record Payment • ${b.customer.name}'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text('Pending due: ₹${b.netDue.toStringAsFixed(2)}'),
+              const SizedBox(height: 10),
               TextField(
-                controller: ctrl,
-                decoration: const InputDecoration(
-                  labelText: 'Amount Received (Rs.)',
-                  prefixIcon: Icon(Icons.currency_rupee),
-                ),
+                controller: amtCtrl,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Amount Paid (₹)', helperText: 'Supports partial payments'),
               ),
-              const SizedBox(height: 12),
-              const Text('Payment Mode', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  ChoiceChip(
-                    label: const Text('UPI'),
-                    selected: mode == 'UPI',
-                    onSelected: (_) => setModalState(() => mode = 'UPI'),
-                  ),
-                  const SizedBox(width: 8),
-                  ChoiceChip(
-                    label: const Text('Cash'),
-                    selected: mode == 'Cash',
-                    onSelected: (_) => setModalState(() => mode = 'Cash'),
-                  ),
+              const SizedBox(height: 10),
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'UPI', label: Text('UPI')),
+                  ButtonSegment(value: 'Cash', label: Text('Cash')),
                 ],
+                selected: {mode},
+                onSelectionChanged: (s) => setS(() => mode = s.first),
               ),
+              const SizedBox(height: 10),
+              TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Note (optional)')),
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             FilledButton(
               onPressed: () async {
-                final amt = double.tryParse(ctrl.text.trim()) ?? 0.0;
+                final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
                 if (amt <= 0) return;
-                await DatabaseHelper.instance.recordPayment(
-                  PaymentEntry(
-                    customerId: summary.customer.id!,
-                    date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-                    amount: amt,
-                    mode: mode,
-                  ),
-                );
-                if (ctx.mounted) Navigator.of(ctx).pop(true);
+                await DatabaseHelper.instance.insertPayment(PaymentEntry(
+                  customerId: b.customer.id!,
+                  date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
+                  amount: amt,
+                  mode: mode,
+                  note: noteCtrl.text.trim(),
+                ));
+                if (ctx.mounted) Navigator.pop(ctx);
+                await _load();
               },
-              child: const Text('Save Payment'),
+              child: const Text('Save'),
             ),
           ],
         ),
       ),
     );
-    if (saved == true) await _loadBills();
   }
 
-  void _openQrSheet(CustomerBillSummary summary) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => BillQrSheet(summary: summary, monthLabel: _monthLabel),
-    ).then((_) => _loadBills());
+  List<CustomerBillSummary> get _filteredBills {
+    if (_filter == 'Unpaid') return _bills.where((b) => b.netDue > 0.5).toList();
+    if (_filter == 'Overdue') return _bills.where((b) => b.isOverdue).toList();
+    if (_filter == 'Paid') return _bills.where((b) => b.isPaid).toList();
+    return _bills;
   }
 
   @override
   Widget build(BuildContext context) {
-    final totalDue = _summaries.fold<double>(0, (sum, s) => sum + s.netDue);
+    final now = DateTime.now();
+    final isCycleWindow = now.day >= 1 && now.day <= 10;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Billing & UPI QR'),
+        title: Text(_monthLabel),
         actions: [
           IconButton(
-            tooltip: 'Settings',
-            icon: const Icon(Icons.settings),
+            icon: const Icon(Icons.chevron_left),
+            onPressed: () {
+              setState(() => _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month - 1, 1));
+              _load();
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.chevron_right),
+            onPressed: () {
+              setState(() => _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month + 1, 1));
+              _load();
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.download_outlined),
+            tooltip: 'Export CSV',
+            onPressed: () => DairyEngine.exportMonthlyCsv(_monthPrefix),
+          ),
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
             onPressed: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SettingsScreen()),
-              );
-              await _loadBills();
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+              await _load();
             },
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.35),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(
+                padding: const EdgeInsets.all(12),
+                children: [
+                  SegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(value: 0, label: Text('Bills & QR')),
+                      ButtonSegment(value: 1, label: Text('Earnings & P&L')),
+                    ],
+                    selected: {_mode},
+                    onSelectionChanged: (s) => setState(() => _mode = s.first),
+                  ),
+                  const SizedBox(height: 10),
+                  if (_mode == 0) ...[
+                    Card(
+                      child: ListTile(
+                        leading: Icon(
+                          isCycleWindow ? Icons.event_available : Icons.info_outline,
+                          color: isCycleWindow ? Colors.green : Colors.orange,
+                        ),
+                        title: Text(
+                          isCycleWindow
+                              ? 'Billing Cycle Active (1st–10th)'
+                              : 'Collection Overdue Window (after 10th)',
+                        ),
+                        subtitle: Text(
+                          'Pending: ₹${(_earnings?.pendingDue ?? 0).toStringAsFixed(0)} • '
+                          'Collected: ₹${(_earnings?.totalCollected ?? 0).toStringAsFixed(0)}',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: ['All', 'Unpaid', 'Overdue', 'Paid'].map((f) {
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(f),
+                              selected: _filter == f,
+                              onSelected: (_) => setState(() => _filter = f),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ..._filteredBills.map((b) => Card(
+                          child: ExpansionTile(
+                            title: Text(b.customer.name),
+                            subtitle: Text(
+                              '${formatMilkQty(b.totalLiters)} • Paid ₹${b.totalPaid.toStringAsFixed(0)} • '
+                              'Due ₹${b.netDue.toStringAsFixed(0)}'
+                              '${b.customer.containerType == 'Glass Bottle' && b.customer.bottlesOwed > 0 ? ' • Bottles: ${b.customer.bottlesOwed}' : ''}',
+                            ),
+                            trailing: Chip(
+                              label: Text(b.netDue <= 0.5 ? 'PAID' : '₹${b.netDue.toStringAsFixed(0)}'),
+                              backgroundColor: b.netDue <= 0.5
+                                  ? Colors.green.withValues(alpha: 0.18)
+                                  : Colors.orange.withValues(alpha: 0.2),
+                            ),
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        FilledButton.icon(
+                                          onPressed: () async {
+                                            await showModalBottomSheet(
+                                              context: context,
+                                              isScrollControlled: true,
+                                              builder: (_) => BillQrSheet(summary: b, monthLabel: _monthLabel),
+                                            );
+                                            await _load();
+                                          },
+                                          icon: const Icon(Icons.qr_code_2),
+                                          label: const Text('QR & Send Bill'),
+                                        ),
+                                        OutlinedButton.icon(
+                                          onPressed: () => _recordPayment(b),
+                                          icon: const Icon(Icons.payments_outlined),
+                                          label: const Text('Record Pay'),
+                                        ),
+                                        if (b.netDue > 0.5)
+                                          OutlinedButton.icon(
+                                            onPressed: () async {
+                                              final dairy = await SettingsService.instance.getDairyName();
+                                              final msg = DairyEngine.buildPaymentReminderMessage(
+                                                dairyName: dairy,
+                                                summary: b,
+                                                monthLabel: _monthLabel,
+                                              );
+                                              await DairyEngine.openWhatsAppTextBill(
+                                                phone: b.customer.phone,
+                                                message: msg,
+                                              );
+                                            },
+                                            icon: const Icon(Icons.chat_outlined),
+                                            label: const Text('Remind'),
+                                          ),
+                                      ],
+                                    ),
+                                    if (b.deliveries.isNotEmpty) ...[
+                                      const SizedBox(height: 10),
+                                      Text('Date-wise Breakdown (${b.deliveries.length})',
+                                          style: Theme.of(context).textTheme.labelLarge),
+                                      const SizedBox(height: 4),
+                                      ...b.deliveries.map((d) => Padding(
+                                            padding: const EdgeInsets.symmetric(vertical: 2),
+                                            child: Row(
+                                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                              children: [
+                                                Text('${d.date} (${d.shift == 'evening' ? 'PM' : 'AM'}) • ${formatMilkQty(d.liters)}'),
+                                                Text('₹${(d.liters * d.ratePerLiter).toStringAsFixed(0)}'),
+                                              ],
+                                            ),
+                                          )),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        )),
+                  ] else if (_earnings != null) ...[
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Monthly Profit & Loss', style: Theme.of(context).textTheme.titleMedium),
+                            const SizedBox(height: 12),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _Kpi('Collected', '₹${_earnings!.totalCollected.toStringAsFixed(0)}', Colors.green),
+                                _Kpi('Expenses', '₹${_earnings!.farmExpenses.toStringAsFixed(0)}', Colors.redAccent),
+                                _Kpi(
+                                  'Net Profit',
+                                  '₹${_earnings!.netProfit.toStringAsFixed(0)}',
+                                  _earnings!.netProfit >= 0 ? Colors.green : Colors.redAccent,
+                                ),
+                              ],
+                            ),
+                            const Divider(height: 22),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _Kpi('UPI', '₹${_earnings!.upiCollected.toStringAsFixed(0)}', Colors.blueAccent),
+                                _Kpi('Cash', '₹${_earnings!.cashCollected.toStringAsFixed(0)}', Colors.teal),
+                                _Kpi('Pending', '₹${_earnings!.pendingDue.toStringAsFixed(0)}', Colors.orange),
+                              ],
+                            ),
+                            if (_earnings!.costPerLiter > 0) ...[
+                              const Divider(height: 22),
+                              Text(
+                                'Farm Cost/L Produced: ₹${_earnings!.costPerLiter.toStringAsFixed(2)} '
+                                '(${formatMilkQty(_earnings!.totalYieldLiters)} yielded)',
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text('Recent Payments', style: Theme.of(context).textTheme.titleMedium),
+                    const SizedBox(height: 6),
+                    if (_earnings!.recentPayments.isEmpty)
+                      const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No payments recorded this month.')))
+                    else
+                      ..._earnings!.recentPayments.map((p) => Card(
+                            child: ListTile(
+                              leading: CircleAvatar(
+                                child: Icon((p['mode'] as String? ?? 'UPI') == 'Cash' ? Icons.money : Icons.qr_code_2),
+                              ),
+                              title: Text('${p['customer_name'] ?? 'Customer'} • ₹${(p['amount'] as num?)?.toStringAsFixed(0) ?? '0'}'),
+                              subtitle: Text('${p['date']} • ${p['mode']}'),
+                            ),
+                          )),
+                  ],
+                ],
+              ),
+            ),
+    );
+  }
+}
+
+class _Kpi extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+  const _Kpi(this.label, this.value, this.color);
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+        Text(value, style: Theme.of(context).textTheme.titleMedium?.copyWith(color: color, fontWeight: FontWeight.bold)),
+      ],
+    );
+  }
+}
+EOF
+
+echo "=== Writing lib/features/farm/farm_tab.dart (NEW v2.0 Herd, Yield, Fodder & Expenses) ==="
+cat << 'EOF' > lib/features/farm/farm_tab.dart
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import '../../core/db/database_helper.dart';
+import '../../core/models/dairy_models.dart';
+import '../settings/settings_screen.dart';
+
+class FarmTab extends StatefulWidget {
+  const FarmTab({super.key});
+
+  @override
+  State<FarmTab> createState() => _FarmTabState();
+}
+
+class _FarmTabState extends State<FarmTab> {
+  int _section = 0; // 0: Yield & Herd, 1: Fodder, 2: Expenses
+  List<Buffalo> _buffaloes = [];
+  List<DailyYieldPoint> _yieldPoints = [];
+  List<FodderItem> _fodder = [];
+  List<FarmExpense> _expenses = [];
+  double _todayYield = 0;
+  double _todayDemand = 0;
+  double _monthlyYield = 0;
+  double _monthlyExpense = 0;
+  bool _loading = true;
+
+  String get _todayKey => DateFormat('yyyy-MM-dd').format(DateTime.now());
+  String get _monthPrefix => DateFormat('yyyy-MM').format(DateTime.now());
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final db = DatabaseHelper.instance;
+    final buffaloes = await db.getBuffaloes();
+    final points = await db.getLast7DaysYields();
+    final fodder = await db.getFodderItems();
+    final expenses = await db.getExpensesForMonth(_monthPrefix);
+    final todayY = await db.getDayYieldTotal(_todayKey);
+    final monthY = await db.getMonthlyYieldTotal(_monthPrefix);
+    final monthE = await db.getMonthlyExpenseTotal(_monthPrefix);
+    final customers = await db.getCustomers();
+    double demand = 0;
+    for (final c in customers) {
+      if (!c.isPaused) {
+        demand += c.shift == 'both' ? c.defaultLiters * 2 : c.defaultLiters;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _buffaloes = buffaloes;
+      _yieldPoints = points;
+      _fodder = fodder;
+      _expenses = expenses;
+      _todayYield = todayY;
+      _todayDemand = demand;
+      _monthlyYield = monthY;
+      _monthlyExpense = monthE;
+      _loading = false;
+    });
+  }
+
+  Future<void> _showLogYieldDialog() async {
+    final litersCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
+    String shift = DateTime.now().hour < 14 ? 'morning' : 'evening';
+    int? selectedBuffaloId;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Log Milk Yield'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.chevron_left),
-                      onPressed: () {
-                        setState(() => _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month - 1));
-                        _loadBills();
-                      },
-                    ),
-                    Text(_monthLabel, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                    IconButton(
-                      icon: const Icon(Icons.chevron_right),
-                      onPressed: () {
-                        setState(() => _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month + 1));
-                        _loadBills();
-                      },
-                    ),
+                DropdownButtonFormField<int?>(
+                  value: selectedBuffaloId,
+                  decoration: const InputDecoration(labelText: 'Animal (optional)'),
+                  items: [
+                    const DropdownMenuItem<int?>(value: null, child: Text('Total Herd (Bulk)')),
+                    ..._buffaloes.map((b) => DropdownMenuItem<int?>(value: b.id, child: Text(b.name))),
                   ],
+                  onChanged: (v) => setS(() => selectedBuffaloId = v),
                 ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    const Text('Total Due', style: TextStyle(fontSize: 11, color: Colors.grey)),
-                    Text('Rs. ${totalDue.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                const SizedBox(height: 10),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'morning', label: Text('Morning')),
+                    ButtonSegment(value: 'evening', label: Text('Evening')),
                   ],
+                  selected: {shift},
+                  onSelectionChanged: (s) => setS(() => shift = s.first),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: litersCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Liters Produced', hintText: 'e.g. 6.5'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: noteCtrl,
+                  decoration: const InputDecoration(labelText: 'Note (optional)'),
                 ),
               ],
             ),
           ),
-          if (_upiId.isEmpty)
-            MaterialBanner(
-              content: const Text('Add your UPI ID in Settings to generate exact-amount QR bills.'),
-              leading: const Icon(Icons.qr_code_scanner),
-              actions: [
-                TextButton(
-                  onPressed: () async {
-                    await Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const SettingsScreen()),
-                    );
-                    await _loadBills();
-                  },
-                  child: const Text('OPEN SETTINGS'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                final l = double.tryParse(litersCtrl.text.trim()) ?? 0;
+                if (l <= 0) return;
+                await DatabaseHelper.instance.insertMilkYield(MilkYieldEntry(
+                  buffaloId: selectedBuffaloId,
+                  date: _todayKey,
+                  shift: shift,
+                  liters: l,
+                  note: noteCtrl.text.trim(),
+                ));
+                if (ctx.mounted) Navigator.pop(ctx);
+                await _load();
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showBuffaloDialog({Buffalo? existing}) async {
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final tagCtrl = TextEditingController(text: existing?.tagId ?? '');
+    final notesCtrl = TextEditingController(text: existing?.notes ?? '');
+    String breed = existing?.breed ?? 'Murrah';
+    String status = existing?.status ?? 'Milking';
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(existing == null ? 'Add Buffalo / Cow' : 'Edit Animal'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Name (e.g. Ganga)')),
+                const SizedBox(height: 8),
+                TextField(controller: tagCtrl, decoration: const InputDecoration(labelText: 'NFC / Ear Tag (optional)')),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: breed,
+                  decoration: const InputDecoration(labelText: 'Breed'),
+                  items: kBuffaloBreeds.map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
+                  onChanged: (v) => setS(() => breed = v ?? 'Murrah'),
                 ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: status,
+                  decoration: const InputDecoration(labelText: 'Status'),
+                  items: kBuffaloStatuses.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                  onChanged: (v) => setS(() => status = v ?? 'Milking'),
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: notesCtrl, decoration: const InputDecoration(labelText: 'Notes')),
               ],
             ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _summaries.isEmpty
-                    ? const Center(child: Text('Add customers in the Deliveries tab first.'))
-                    : ListView.builder(
-                        padding: const EdgeInsets.all(12),
-                        itemCount: _summaries.length,
-                        itemBuilder: (context, index) {
-                          final s = _summaries[index];
-                          return Card(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            child: Padding(
-                              padding: const EdgeInsets.all(14),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text(s.customer.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                                      Text(
-                                        'Rs. ${s.netDue.toStringAsFixed(0)}',
-                                        style: TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.bold,
-                                          color: s.netDue > 0 ? Colors.redAccent : Theme.of(context).colorScheme.primary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    '${s.daysDelivered} entries • ${formatMilkQty(s.totalLiters)} • Bill: Rs.${s.deliveryTotal.toStringAsFixed(0)} • Paid: Rs.${s.totalPaid.toStringAsFixed(0)}',
-                                    style: const TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: FilledButton.icon(
-                                          onPressed: () => _openQrSheet(s),
-                                          icon: const Icon(Icons.qr_code_2),
-                                          label: const Text('QR & Send Bill'),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      OutlinedButton.icon(
-                                        onPressed: () => _recordPaymentDialog(s),
-                                        icon: const Icon(Icons.check_circle_outline),
-                                        label: const Text('Paid'),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) return;
+                final b = Buffalo(
+                  id: existing?.id,
+                  name: nameCtrl.text.trim(),
+                  tagId: tagCtrl.text.trim(),
+                  breed: breed,
+                  status: status,
+                  notes: notesCtrl.text.trim(),
+                );
+                if (existing == null) {
+                  await DatabaseHelper.instance.insertBuffalo(b);
+                } else {
+                  await DatabaseHelper.instance.updateBuffalo(b);
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+                await _load();
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showFodderDialog({FodderItem? existing}) async {
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final qtyCtrl = TextEditingController(text: existing?.quantity.toStringAsFixed(1) ?? '');
+    final useCtrl = TextEditingController(text: existing?.dailyUsage.toStringAsFixed(1) ?? '10');
+    final lowCtrl = TextEditingController(text: existing?.lowThreshold.toStringAsFixed(1) ?? '25');
+    final unitCtrl = TextEditingController(text: existing?.unit ?? 'kg');
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(existing == null ? 'Add Fodder / Stock' : 'Edit Stock'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Item (e.g. Dry Grass)')),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: qtyCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'Current Qty'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 80,
+                    child: TextField(controller: unitCtrl, decoration: const InputDecoration(labelText: 'Unit')),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: useCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'Daily Use'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: lowCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'Low Alert At'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () async {
+              if (nameCtrl.text.trim().isEmpty) return;
+              final item = FodderItem(
+                id: existing?.id,
+                name: nameCtrl.text.trim(),
+                unit: unitCtrl.text.trim().isEmpty ? 'kg' : unitCtrl.text.trim(),
+                quantity: double.tryParse(qtyCtrl.text.trim()) ?? 0,
+                dailyUsage: double.tryParse(useCtrl.text.trim()) ?? 10,
+                lowThreshold: double.tryParse(lowCtrl.text.trim()) ?? 25,
+                updatedAt: _todayKey,
+              );
+              if (existing == null) {
+                await DatabaseHelper.instance.insertFodder(item);
+              } else {
+                await DatabaseHelper.instance.updateFodder(item);
+              }
+              if (ctx.mounted) Navigator.pop(ctx);
+              await _load();
+            },
+            child: const Text('Save'),
           ),
         ],
       ),
     );
   }
+
+  Future<void> _showExpenseDialog() async {
+    final amtCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
+    String category = 'Feed/Fodder';
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Add Farm Expense'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                value: category,
+                decoration: const InputDecoration(labelText: 'Category'),
+                items: kExpenseCategories.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+                onChanged: (v) => setS(() => category = v ?? 'Feed/Fodder'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: amtCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Amount (₹)'),
+              ),
+              const SizedBox(height: 8),
+              TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Note (optional)')),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
+                if (amt <= 0) return;
+                await DatabaseHelper.instance.insertExpense(FarmExpense(
+                  date: _todayKey,
+                  category: category,
+                  amount: amt,
+                  note: noteCtrl.text.trim(),
+                ));
+                if (ctx.mounted) Navigator.pop(ctx);
+                await _load();
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final diff = _todayYield - _todayDemand;
+    final costPerL = _monthlyYield > 0 ? _monthlyExpense / _monthlyYield : 0.0;
+    final lowCount = _fodder.where((f) => f.isLowStock).length;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Farm & Herd'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+              await _load();
+            },
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _section == 0
+            ? _showLogYieldDialog
+            : (_section == 1 ? _showFodderDialog : _showExpenseDialog),
+        icon: const Icon(Icons.add),
+        label: Text(_section == 0 ? 'Log Yield' : (_section == 1 ? 'Add Stock' : 'Add Expense')),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 90),
+                children: [
+                  SegmentedButton<int>(
+                    segments: [
+                      const ButtonSegment(value: 0, label: Text('Yield & Herd')),
+                      ButtonSegment(
+                        value: 1,
+                        label: Text(lowCount > 0 ? 'Fodder ($lowCount!)' : 'Fodder'),
+                      ),
+                      const ButtonSegment(value: 2, label: Text('Expenses')),
+                    ],
+                    selected: {_section},
+                    onSelectionChanged: (s) => setState(() => _section = s.first),
+                  ),
+                  const SizedBox(height: 12),
+                  if (_section == 0) ...[
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text('Today: ${formatMilkQty(_todayYield)} yielded',
+                                    style: Theme.of(context).textTheme.titleMedium),
+                                Chip(
+                                  label: Text(diff >= 0
+                                      ? '+${formatMilkQty(diff)} Surplus'
+                                      : '-${formatMilkQty(diff.abs())} Short'),
+                                  backgroundColor: diff >= 0
+                                      ? Colors.green.withValues(alpha: 0.18)
+                                      : Colors.red.withValues(alpha: 0.18),
+                                ),
+                              ],
+                            ),
+                            Text('Customer Demand: ${formatMilkQty(_todayDemand)}',
+                                style: Theme.of(context).textTheme.bodySmall),
+                            const SizedBox(height: 12),
+                            Text('7-Day Milk Yield (AM + PM)',
+                                style: Theme.of(context).textTheme.labelLarge),
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              height: 150,
+                              child: CustomPaint(
+                                painter: _YieldChartPainter(
+                                  points: _yieldPoints,
+                                  textColor: Theme.of(context).colorScheme.onSurface,
+                                ),
+                                child: const SizedBox.expand(),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Herd Registry (${_buffaloes.length})',
+                            style: Theme.of(context).textTheme.titleMedium),
+                        TextButton.icon(
+                          onPressed: () => _showBuffaloDialog(),
+                          icon: const Icon(Icons.add),
+                          label: const Text('Add Animal'),
+                        ),
+                      ],
+                    ),
+                    if (_buffaloes.isEmpty)
+                      const Card(
+                        child: Padding(
+                          padding: EdgeInsets.all(18),
+                          child: Text('No buffaloes or cows added yet. Tap "Add Animal" to track your herd & optional NFC tags.'),
+                        ),
+                      )
+                    else
+                      ..._buffaloes.map((b) => Card(
+                            child: ListTile(
+                              leading: CircleAvatar(
+                                child: Text(b.name.isNotEmpty ? b.name[0].toUpperCase() : 'B'),
+                              ),
+                              title: Text(b.name),
+                              subtitle: Text(
+                                '${b.breed} • ${b.status}${b.tagId.isNotEmpty ? ' • Tag: ${b.tagId}' : ''}',
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(Icons.edit_outlined),
+                                    onPressed: () => _showBuffaloDialog(existing: b),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                                    onPressed: () async {
+                                      await DatabaseHelper.instance.deleteBuffalo(b.id!);
+                                      await _load();
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )),
+                  ] else if (_section == 1) ...[
+                    if (_fodder.isEmpty)
+                      const Card(
+                        child: Padding(
+                          padding: EdgeInsets.all(18),
+                          child: Text('No fodder items yet. Track dry grass, green fodder, or cattle feed stock and get low-stock alerts.'),
+                        ),
+                      )
+                    else
+                      ..._fodder.map((f) {
+                        final daysText = f.daysLeft >= 900
+                            ? '—'
+                            : '${f.daysLeft.toStringAsFixed(1)} days left';
+                        return Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(f.name, style: Theme.of(context).textTheme.titleMedium),
+                                    if (f.isLowStock)
+                                      const Chip(
+                                        label: Text('LOW STOCK'),
+                                        backgroundColor: Color(0x33FF5252),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text('${f.quantity.toStringAsFixed(1)} ${f.unit} • Daily use: ${f.dailyUsage.toStringAsFixed(1)} ${f.unit} • $daysText'),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    OutlinedButton(
+                                      onPressed: () async {
+                                        final next = (f.quantity - f.dailyUsage).clamp(0.0, 999999.0);
+                                        await DatabaseHelper.instance.updateFodder(FodderItem(
+                                          id: f.id,
+                                          name: f.name,
+                                          unit: f.unit,
+                                          quantity: next,
+                                          dailyUsage: f.dailyUsage,
+                                          lowThreshold: f.lowThreshold,
+                                          updatedAt: _todayKey,
+                                        ));
+                                        await _load();
+                                      },
+                                      child: const Text('- Use Today'),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    FilledButton.tonal(
+                                      onPressed: () async {
+                                        await DatabaseHelper.instance.updateFodder(FodderItem(
+                                          id: f.id,
+                                          name: f.name,
+                                          unit: f.unit,
+                                          quantity: f.quantity + 50,
+                                          dailyUsage: f.dailyUsage,
+                                          lowThreshold: f.lowThreshold,
+                                          updatedAt: _todayKey,
+                                        ));
+                                        await _load();
+                                      },
+                                      child: const Text('+50 Restock'),
+                                    ),
+                                    const Spacer(),
+                                    IconButton(
+                                      icon: const Icon(Icons.edit_outlined),
+                                      onPressed: () => _showFodderDialog(existing: f),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                                      onPressed: () async {
+                                        await DatabaseHelper.instance.deleteFodder(f.id!);
+                                        await _load();
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                  ] else ...[
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Monthly Cost Analytics ($_monthPrefix)',
+                                style: Theme.of(context).textTheme.titleMedium),
+                            const SizedBox(height: 10),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _MiniStat(label: 'Expenses', value: '₹${_monthlyExpense.toStringAsFixed(0)}'),
+                                _MiniStat(label: 'Yield', value: formatMilkQty(_monthlyYield)),
+                                _MiniStat(
+                                  label: 'Cost / L',
+                                  value: costPerL > 0 ? '₹${costPerL.toStringAsFixed(2)}' : '—',
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (_expenses.isEmpty)
+                      const Card(
+                        child: Padding(
+                          padding: EdgeInsets.all(18),
+                          child: Text('No expenses logged this month. Tap "Add Expense" to track feed, labor, electricity, or vet costs.'),
+                        ),
+                      )
+                    else
+                      ..._expenses.map((e) => Card(
+                            child: ListTile(
+                              leading: const CircleAvatar(child: Icon(Icons.receipt_long_outlined)),
+                              title: Text('${e.category} • ₹${e.amount.toStringAsFixed(0)}'),
+                              subtitle: Text('${e.date}${e.note.isNotEmpty ? ' • ${e.note}' : ''}'),
+                              trailing: IconButton(
+                                icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                                onPressed: () async {
+                                  await DatabaseHelper.instance.deleteExpense(e.id!);
+                                  await _load();
+                                },
+                              ),
+                            ),
+                          )),
+                  ],
+                ],
+              ),
+            ),
+    );
+  }
+}
+
+class _MiniStat extends StatelessWidget {
+  final String label;
+  final String value;
+  const _MiniStat({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+        Text(value, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+      ],
+    );
+  }
+}
+
+class _YieldChartPainter extends CustomPainter {
+  final List<DailyYieldPoint> points;
+  final Color textColor;
+
+  _YieldChartPainter({required this.points, required this.textColor});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.isEmpty) return;
+    double maxVal = 1.0;
+    for (final p in points) {
+      if (p.total > maxVal) maxVal = p.total;
+    }
+    const bottomPad = 24.0;
+    const topPad = 18.0;
+    final chartH = size.height - bottomPad - topPad;
+    final slotW = size.width / points.length;
+    final barW = (slotW * 0.56).clamp(12.0, 34.0);
+
+    final amPaint = Paint()..color = const Color(0xFF2E7D32);
+    final pmPaint = Paint()..color = const Color(0xFF66BB6A);
+
+    for (int i = 0; i < points.length; i++) {
+      final p = points[i];
+      final cx = i * slotW + slotW / 2;
+      final amH = (p.morningLiters / maxVal) * chartH;
+      final pmH = (p.eveningLiters / maxVal) * chartH;
+      final base = size.height - bottomPad;
+
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(cx - barW / 2, base - amH, barW, amH),
+          const Radius.circular(4),
+        ),
+        amPaint,
+      );
+      if (pmH > 0) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(cx - barW / 2, base - amH - pmH, barW, pmH),
+            const Radius.circular(4),
+          ),
+          pmPaint,
+        );
+      }
+
+      final tp = TextPainter(
+        text: TextSpan(text: p.label, style: TextStyle(color: textColor.withValues(alpha: 0.75), fontSize: 11)),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(cx - tp.width / 2, base + 5));
+
+      if (p.total > 0) {
+        final vp = TextPainter(
+          text: TextSpan(
+            text: p.total.toStringAsFixed(1),
+            style: TextStyle(color: textColor, fontSize: 10, fontWeight: FontWeight.w600),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        vp.paint(canvas, Offset(cx - vp.width / 2, (base - amH - pmH - 14).clamp(0.0, size.height)));
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _YieldChartPainter oldDelegate) => oldDelegate.points != points;
 }
 EOF
 
@@ -2972,6 +4407,8 @@ class RouteTab extends StatefulWidget {
 }
 
 class _RouteTabState extends State<RouteTab> {
+  LatLng? _homePin;
+  bool _returnToFarm = false;
   final MapController _mapController = MapController();
   String _activeShift = 'morning';
   String _travelMode = 'two_wheeler'; // 'two_wheeler' or 'walking'
@@ -2995,6 +4432,15 @@ class _RouteTabState extends State<RouteTab> {
   Future<void> _loadRoute() async {
     final customers = await DatabaseHelper.instance.getCustomers();
     final deliveries = await DatabaseHelper.instance.getDeliveriesForDate(_todayKey, shift: _activeShift);
+    final homeLat = await SettingsService.instance.getHomeLat();
+    final homeLng = await SettingsService.instance.getHomeLng();
+    final retFarm = await SettingsService.instance.isReturnToFarmEnabled();
+    if (mounted) {
+      setState(() {
+        _homePin = (homeLat != null && homeLng != null) ? LatLng(homeLat, homeLng) : null;
+        _returnToFarm = retFarm;
+      });
+    }
     if (mounted) {
       setState(() {
         _allCustomers = customers;
@@ -3251,7 +4697,7 @@ class _RouteTabState extends State<RouteTab> {
 
     final pinnedStops = shiftActive.where((c) => c.latitude != null && c.longitude != null).toList();
     final unpinnedStops = shiftActive.where((c) => c.latitude == null || c.longitude == null).toList();
-    final startPoint = _currentGps ?? _center;
+    final startPoint = (_returnToFarm && _homePin != null) ? _homePin! : (_currentGps ?? _homePin ?? _center);
     final optimizedStops = _optimizeRouteOrder(pinnedStops, startPoint);
     final totalMeters = _calculateTotalDistanceMeters(optimizedStops, startPoint);
     final totalKm = totalMeters / 1000.0;
@@ -3597,12 +5043,15 @@ class _RouteTabState extends State<RouteTab> {
 }
 EOF
 
-echo "=== Writing lib/features/lock/lock_tab.dart ==="
+
+echo "=== Writing lib/features/lock/lock_tab.dart (v2.0 Countdown + Smart Order Parser) ==="
 cat << 'EOF' > lib/features/lock/lock_tab.dart
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/db/database_helper.dart';
 import '../../core/models/dairy_models.dart';
+import '../../core/services/dairy_engine.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/settings_service.dart';
 import '../settings/settings_screen.dart';
@@ -3615,377 +5064,230 @@ class LockTab extends StatefulWidget {
 }
 
 class _LockTabState extends State<LockTab> {
-  final String _todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
-  bool _locked = false;
-  double _totalLiters = 0;
-  double _totalAmount = 0;
-  int _deliveredCount = 0;
+  Timer? _timer;
+  DailyLock? _todayLock;
+  Map<String, double> _totals = {'liters': 0, 'amount': 0};
+  double _tomorrowProjected = 0;
   String _lastNote = '';
-
-  @override
-  void initState() {
-    super.initState();
-    _loadStatus();
-  }
-
-  Future<void> _loadStatus() async {
-    final locked = await DatabaseHelper.instance.isDayLocked(_todayKey);
-    final entries = await DatabaseHelper.instance.getDeliveriesForDate(_todayKey);
-    final noteInfo = await SettingsService.instance.getLastNotificationNote();
-    double liters = 0;
-    double amount = 0;
-    int count = 0;
-    for (final e in entries.values) {
-      if (e.delivered) {
-        liters += e.liters;
-        amount += e.amount;
-        count++;
-      }
-    }
-    if (!mounted) return;
-    setState(() {
-      _locked = locked;
-      _totalLiters = liters;
-      _totalAmount = amount;
-      _deliveredCount = count;
-      _lastNote = noteInfo['note'] ?? '';
-    });
-  }
-
-  Future<void> _toggleLock() async {
-    if (_locked) {
-      await DatabaseHelper.instance.unlockDay(_todayKey);
-    } else {
-      await DatabaseHelper.instance.lockDay(
-        date: _todayKey,
-        totalLiters: _totalLiters,
-        totalAmount: _totalAmount,
-      );
-    }
-    await _loadStatus();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('10PM Daily Lock'),
-        actions: [
-          IconButton(
-            tooltip: 'Test Interactive Notification',
-            icon: const Icon(Icons.notifications_active),
-            onPressed: () async {
-              await NotificationService.instance.showTestReminder();
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Test notification sent! Pull down shade to enter details.')),
-                );
-              }
-            },
-          ),
-          IconButton(
-            tooltip: 'Settings',
-            icon: const Icon(Icons.settings),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SettingsScreen()),
-              );
-            },
-          ),
-        ],
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  children: [
-                    Icon(_locked ? Icons.lock : Icons.lock_open, size: 56, color: _locked ? Colors.green : Colors.orange),
-                    const SizedBox(height: 12),
-                    Text(
-                      _locked ? 'Today\'s Register is LOCKED' : 'Today\'s Register is OPEN',
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 6),
-                    Text('Date: $_todayKey'),
-                    const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        Column(
-                          children: [
-                            const Text('Deliveries', style: TextStyle(color: Colors.grey)),
-                            Text('$_deliveredCount', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                          ],
-                        ),
-                        Column(
-                          children: [
-                            const Text('Total Milk', style: TextStyle(color: Colors.grey)),
-                            Text(formatMilkQty(_totalLiters), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                          ],
-                        ),
-                        Column(
-                          children: [
-                            const Text('Revenue', style: TextStyle(color: Colors.grey)),
-                            Text('Rs.${_totalAmount.toStringAsFixed(0)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (_lastNote.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.note_alt_outlined),
-                  title: const Text('Last Note from Notification'),
-                  subtitle: Text(_lastNote),
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _toggleLock,
-              icon: Icon(_locked ? Icons.lock_open : Icons.lock),
-              label: Text(_locked ? 'Unlock Today\'s Register' : 'Lock Today\'s Register Now'),
-            ),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: () async {
-                await NotificationService.instance.showTestReminder();
-                await NotificationService.instance.scheduleDaily930PmReminder();
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('9:30 PM interactive reminder enabled!')),
-                  );
-                }
-              },
-              icon: const Icon(Icons.notifications_active_outlined),
-              label: const Text('Test & Enable 9:30 PM Reminder'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-EOF
-
-
-echo "=== Writing lib/features/earnings/earnings_tab.dart ==="
-cat << 'EOF' > lib/features/earnings/earnings_tab.dart
-import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
-import '../../core/db/database_helper.dart';
-import '../../core/models/dairy_models.dart';
-import '../settings/settings_screen.dart';
-
-class EarningsTab extends StatefulWidget {
-  const EarningsTab({super.key});
-
-  @override
-  State<EarningsTab> createState() => _EarningsTabState();
-}
-
-class _EarningsTabState extends State<EarningsTab> {
-  DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
-  Map<String, dynamic>? _data;
+  String _lastNoteTime = '';
+  final _quickOrderCtrl = TextEditingController();
   bool _loading = true;
 
-  String get _yearMonth => DateFormat('yyyy-MM').format(_selectedMonth);
-  String get _monthLabel => DateFormat('MMMM yyyy').format(_selectedMonth);
+  String get _todayKey => DateFormat('yyyy-MM-dd').format(DateTime.now());
+  String get _tomorrowKey => DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 1)));
 
   @override
   void initState() {
     super.initState();
     _load();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _quickOrderCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
-    final result = await DatabaseHelper.instance.getMonthlyEarnings(_yearMonth);
+    final lock = await DatabaseHelper.instance.getLockForDate(_todayKey);
+    final totals = await DatabaseHelper.instance.getDayTotals(_todayKey);
+    final noteMap = await SettingsService.instance.getLastNotificationNote();
+    final customers = await DatabaseHelper.instance.getCustomers();
+    double proj = 0;
+    for (final c in customers) {
+      if (!c.isPaused) {
+        proj += c.shift == 'both' ? c.defaultLiters * 2 : c.defaultLiters;
+      }
+    }
     if (!mounted) return;
     setState(() {
-      _data = result;
+      _todayLock = lock;
+      _totals = totals;
+      _tomorrowProjected = proj;
+      _lastNote = noteMap['note'] ?? '';
+      _lastNoteTime = noteMap['time'] ?? '';
       _loading = false;
     });
   }
 
-  Widget _statCard(String label, String value, IconData icon, Color color) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 18, color: color),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
-          ],
-        ),
-      ),
+  String _countdownText() {
+    final now = DateTime.now();
+    var target = DateTime(now.year, now.month, now.day, 22, 0);
+    if (now.isAfter(target)) {
+      return '10:00 PM Lock Active for Tonight';
+    }
+    final diff = target.difference(now);
+    final h = diff.inHours;
+    final m = diff.inMinutes.remainder(60);
+    final s = diff.inSeconds.remainder(60);
+    return '${h.toString().padLeft(2, '0')}h ${m.toString().padLeft(2, '0')}m ${s.toString().padLeft(2, '0')}s until 10:00 PM Lock';
+  }
+
+  Future<void> _applySmartNote(String text) async {
+    final customers = await DatabaseHelper.instance.getCustomers();
+    final lines = text.split(RegExp(r'[\n,;]+'));
+    int applied = 0;
+    for (final line in lines) {
+      final parsed = DairyEngine.parseOrderLine(line, customers);
+      if (parsed == null) continue;
+      final c = parsed['customer'] as Customer;
+      final action = parsed['action'] as String;
+      final liters = parsed['liters'] as double;
+      final note = parsed['note'] as String;
+      final targetShift = c.shift == 'evening' ? 'evening' : 'morning';
+      await DatabaseHelper.instance.upsertDelivery(DeliveryEntry(
+        customerId: c.id!,
+        date: _tomorrowKey,
+        shift: targetShift,
+        liters: action == 'skip' ? c.defaultLiters : liters,
+        ratePerLiter: c.ratePerLiter,
+        delivered: action != 'skip',
+        note: note,
+      ));
+      applied++;
+    }
+    await SettingsService.instance.saveNotificationNote(text);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Applied $applied order update(s) for tomorrow ($_tomorrowKey)')),
     );
+    _quickOrderCtrl.clear();
+    await _load();
   }
 
   @override
   Widget build(BuildContext context) {
-    final data = _data;
-    final totalCollected = (data?['totalCollected'] as double?) ?? 0.0;
-    final cashCollected = (data?['cashCollected'] as double?) ?? 0.0;
-    final upiCollected = (data?['upiCollected'] as double?) ?? 0.0;
-    final totalBilled = (data?['totalBilled'] as double?) ?? 0.0;
-    final totalPending = (data?['totalPending'] as double?) ?? 0.0;
-    final totalLiters = (data?['totalLiters'] as double?) ?? 0.0;
-    final recentPayments = (data?['recentPayments'] as List<Map<String, dynamic>>?) ?? [];
-
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Monthly Earnings'),
+        title: const Text('10PM Order Lock'),
         actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
           IconButton(
-            tooltip: 'Settings',
-            icon: const Icon(Icons.settings),
-            onPressed: () {
-              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
+            icon: const Icon(Icons.notifications_active_outlined),
+            tooltip: 'Test 9:30 PM Notification',
+            onPressed: () => NotificationService.instance.showTestReminder(),
+          ),
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+              await _load();
             },
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.35),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(14),
               children: [
-                IconButton(
-                  icon: const Icon(Icons.chevron_left),
-                  onPressed: () {
-                    setState(() => _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month - 1));
-                    _load();
-                  },
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      children: [
+                        Icon(
+                          _todayLock != null ? Icons.lock : Icons.lock_open,
+                          size: 42,
+                          color: _todayLock != null ? Colors.green : Colors.orange,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(_countdownText(),
+                            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                            textAlign: TextAlign.center),
+                        const SizedBox(height: 6),
+                        Text('Today: ${formatMilkQty(_totals['liters'] ?? 0)} • ₹${(_totals['amount'] ?? 0).toStringAsFixed(0)}'),
+                        const SizedBox(height: 4),
+                        Text('Tomorrow Projected Load: ${formatMilkQty(_tomorrowProjected)}',
+                            style: Theme.of(context).textTheme.bodySmall),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: () async {
+                            if (_todayLock == null) {
+                              await DatabaseHelper.instance.saveDailyLock(DailyLock(
+                                date: _todayKey,
+                                lockedAt: DateTime.now().toIso8601String(),
+                                totalLiters: _totals['liters'] ?? 0,
+                                totalAmount: _totals['amount'] ?? 0,
+                              ));
+                            } else {
+                              await DatabaseHelper.instance.deleteDailyLock(_todayKey);
+                            }
+                            await _load();
+                          },
+                          icon: Icon(_todayLock == null ? Icons.lock_outline : Icons.lock_open),
+                          label: Text(_todayLock == null ? 'Lock Today Now' : 'Unlock Today'),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                Text(_monthLabel, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                IconButton(
-                  icon: const Icon(Icons.chevron_right),
-                  onPressed: () {
-                    setState(() => _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month + 1));
-                    _load();
-                  },
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Smart Tomorrow Order Parser', style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 6),
+                        const Text('Type notes like: "Ravi +500ml, Sita skip, Mohan 1L"'),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _quickOrderCtrl,
+                          maxLines: 2,
+                          decoration: const InputDecoration(
+                            hintText: 'Ravi +500ml, Sita skip',
+                            prefixIcon: Icon(Icons.auto_fix_high),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            FilledButton.icon(
+                              onPressed: () => _applySmartNote(_quickOrderCtrl.text),
+                              icon: const Icon(Icons.check),
+                              label: const Text('Apply for Tomorrow'),
+                            ),
+                            if (_lastNote.isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              OutlinedButton(
+                                onPressed: () => _applySmartNote(_lastNote),
+                                child: const Text('Use Last Reply'),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (_lastNote.isNotEmpty) ...[
+                          const Divider(height: 18),
+                          Text('Last 9:30 PM reply: $_lastNote', style: Theme.of(context).textTheme.bodySmall),
+                          if (_lastNoteTime.isNotEmpty)
+                            Text(_lastNoteTime, style: Theme.of(context).textTheme.bodySmall),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ),
-          ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : ListView(
-                    padding: const EdgeInsets.all(12),
-                    children: [
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(18),
-                          child: Column(
-                            children: [
-                              const Text('Total Collected This Month', style: TextStyle(color: Colors.grey)),
-                              const SizedBox(height: 6),
-                              Text(
-                                'Rs. ${totalCollected.toStringAsFixed(0)}',
-                                style: TextStyle(
-                                  fontSize: 32,
-                                  fontWeight: FontWeight.w800,
-                                  color: Theme.of(context).colorScheme.primary,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text('Milk Delivered: ${formatMilkQty(totalLiters)} • Billed: Rs. ${totalBilled.toStringAsFixed(0)}'),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(child: _statCard('UPI Collected', 'Rs. ${upiCollected.toStringAsFixed(0)}', Icons.qr_code_2, Colors.green)),
-                          const SizedBox(width: 8),
-                          Expanded(child: _statCard('Cash Collected', 'Rs. ${cashCollected.toStringAsFixed(0)}', Icons.payments_outlined, Colors.teal)),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(child: _statCard('Total Billed', 'Rs. ${totalBilled.toStringAsFixed(0)}', Icons.receipt_long, Colors.blueGrey)),
-                          const SizedBox(width: 8),
-                          Expanded(child: _statCard('Pending Due', 'Rs. ${totalPending.toStringAsFixed(0)}', Icons.pending_actions, Colors.redAccent)),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                        child: Text('Payments Received', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-                      ),
-                      if (recentPayments.isEmpty)
-                        const Card(
-                          child: Padding(
-                            padding: EdgeInsets.all(20),
-                            child: Center(child: Text('No payments recorded for this month yet.')),
-                          ),
-                        )
-                      else
-                        ...recentPayments.map((p) {
-                          final mode = (p['mode'] as String).toUpperCase();
-                          return Card(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            child: ListTile(
-                              leading: CircleAvatar(
-                                child: Icon(mode == 'CASH' ? Icons.payments : Icons.qr_code_2, size: 18),
-                              ),
-                              title: Text(p['customerName'] as String),
-                              subtitle: Text('${p['date']} • $mode'),
-                              trailing: Text(
-                                '+Rs. ${(p['amount'] as double).toStringAsFixed(0)}',
-                                style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green, fontSize: 15),
-                              ),
-                            ),
-                          );
-                        }),
-                    ],
-                  ),
-          ),
-        ],
-      ),
     );
   }
 }
 EOF
 
-echo "=== Writing lib/main.dart ==="
+echo "=== Writing lib/main.dart (v2.0 5-Tab Shell) ==="
 cat << 'EOF' > lib/main.dart
 import 'package:flutter/material.dart';
 import 'core/services/notification_service.dart';
 import 'core/services/proximity_monitor.dart';
 import 'core/services/settings_service.dart';
 import 'core/theme/app_theme.dart';
-import 'features/billing/billing_tab.dart';
+import 'features/billing/finance_tab.dart';
 import 'features/deliveries/deliveries_tab.dart';
-import 'features/earnings/earnings_tab.dart';
+import 'features/farm/farm_tab.dart';
 import 'features/lock/lock_tab.dart';
 import 'features/route/route_tab.dart';
 
@@ -4030,9 +5332,9 @@ class _HomeShellState extends State<HomeShell> {
 
   final List<Widget> _tabs = const [
     DeliveriesTab(),
-    BillingTab(),
-    EarningsTab(),
     RouteTab(),
+    FarmTab(),
+    FinanceTab(),
     LockTab(),
   ];
 
@@ -4050,24 +5352,24 @@ class _HomeShellState extends State<HomeShell> {
             label: 'Deliveries',
           ),
           NavigationDestination(
-            icon: Icon(Icons.qr_code_2_outlined),
-            selectedIcon: Icon(Icons.qr_code_2),
-            label: 'Billing',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.account_balance_wallet_outlined),
-            selectedIcon: Icon(Icons.account_balance_wallet),
-            label: 'Earnings',
-          ),
-          NavigationDestination(
             icon: Icon(Icons.map_outlined),
             selectedIcon: Icon(Icons.map),
             label: 'Route',
           ),
           NavigationDestination(
+            icon: Icon(Icons.agriculture_outlined),
+            selectedIcon: Icon(Icons.agriculture),
+            label: 'Farm',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.account_balance_wallet_outlined),
+            selectedIcon: Icon(Icons.account_balance_wallet),
+            label: 'Finance',
+          ),
+          NavigationDestination(
             icon: Icon(Icons.lock_clock_outlined),
             selectedIcon: Icon(Icons.lock_clock),
-            label: '10PM Lock',
+            label: 'Lock',
           ),
         ],
       ),
@@ -4240,3 +5542,4 @@ PYEOF
 echo "=== Running flutter pub get ==="
 flutter pub get
 echo "=== Setup complete! Ready for: flutter build apk --release ==="
+
