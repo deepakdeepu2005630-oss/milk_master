@@ -10,7 +10,7 @@ cd "$APP_NAME"
 echo "=== Writing pubspec.yaml (Milk Master v2.0.0+5) ==="
 cat << 'EOF' > pubspec.yaml
 name: milk_master
-description: Milk Master v2.0 - Full solo dairy OS: herd & yield tracking, fodder & expenses, cost/L analytics, smart delivery shifts, glass bottle ledger, shortest-path satellite routing, and direct WhatsApp UPI QR billing.
+description: "Milk Master v2.0 - Full solo dairy OS - herd & yield tracking, fodder & expenses, cost/L analytics, smart delivery shifts, glass bottle ledger, shortest-path satellite routing, and direct WhatsApp UPI QR billing."
 publish_to: 'none'
 version: 2.0.0+5
 
@@ -34,6 +34,7 @@ dependencies:
   geolocator: ^13.0.1
   flutter_local_notifications: ^17.2.3
   timezone: ^0.9.4
+  image_picker: ^1.1.2
 
 dev_dependencies:
   flutter_test:
@@ -238,17 +239,17 @@ class MilkQuantityOption {
   const MilkQuantityOption(this.label, this.liters);
 }
 
-const List<MilkQuantityOption> kStandardQuantities = [
+const List&lt;MilkQuantityOption&gt; kStandardQuantities = [
   MilkQuantityOption('250 ml', 0.25),
   MilkQuantityOption('500 ml', 0.5),
   MilkQuantityOption('750 ml', 0.75),
   MilkQuantityOption('1 L', 1.0),
 ];
 
-const List<String> kMilkContainerTypes = ['Glass Bottle', 'Packet'];
-const List<String> kBuffaloBreeds = ['Murrah', 'Jaffarabadi', 'Mehsana', 'Gir', 'HF', 'Jersey', 'Other'];
-const List<String> kBuffaloStatuses = ['Milking', 'Dry', 'Pregnant', 'Heifer'];
-const List<String> kExpenseCategories = [
+const List&lt;String&gt; kMilkContainerTypes = ['Glass Bottle', 'Packet'];
+const List&lt;String&gt; kBuffaloBreeds = ['Murrah', 'Jaffarabadi', 'Mehsana', 'Gir', 'HF', 'Jersey', 'Other'];
+const List&lt;String&gt; kBuffaloStatuses = ['Milking', 'Dry', 'Pregnant', 'Heifer'];
+const List&lt;String&gt; kExpenseCategories = [
   'Feed/Fodder',
   'Labor',
   'Electricity',
@@ -516,7 +517,7 @@ class CustomerBillSummary {
   final double deliveryTotal;
   final double totalPaid;
   final double netDue;
-  final List<DeliveryEntry> deliveries;
+  final List&lt;DeliveryEntry&gt; deliveries;
 
   const CustomerBillSummary({
     required this.customer,
@@ -737,18 +738,18 @@ class DatabaseHelper {
 
   Database? _db;
 
-  Future<Database> get database async {
+  Future&lt;Database&gt; get database async {
     if (_db != null) return _db!;
     _db = await _initDb();
     return _db!;
   }
 
-  Future<String> getDatabaseFilePath() async {
+  Future&lt;String&gt; getDatabaseFilePath() async {
     final dbPath = await getDatabasesPath();
     return join(dbPath, 'milk_master.db');
   }
 
-  Future<Database> _initDb() async {
+  Future&lt;Database&gt; _initDb() async {
     final path = await getDatabaseFilePath();
     return openDatabase(
       path,
@@ -837,7 +838,7 @@ class DatabaseHelper {
     );
   }
 
-  Future<void> _createFarmTables(Database db) async {
+  Future&lt;void&gt; _createFarmTables(Database db) async {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS buffaloes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -884,7 +885,7 @@ class DatabaseHelper {
   }
 
   // ---- CUSTOMERS ----
-  Future<List<Customer>> getCustomers() async {
+  Future<List&lt;Customer&gt;> getCustomers() async {
     final db = await database;
     final rows = await db.query('customers', orderBy: 'name ASC');
     return rows.map((e) => Customer.fromMap(e)).toList();
@@ -897,17 +898,17 @@ class DatabaseHelper {
     return Customer.fromMap(rows.first);
   }
 
-  Future<int> insertCustomer(Customer customer) async {
+  Future&lt;int&gt; insertCustomer(Customer customer) async {
     final db = await database;
     return db.insert('customers', customer.toMap());
   }
 
-  Future<int> updateCustomer(Customer customer) async {
+  Future&lt;int&gt; updateCustomer(Customer customer) async {
     final db = await database;
     return db.update('customers', customer.toMap(), where: 'id = ?', whereArgs: [customer.id]);
   }
 
-  Future<void> adjustCustomerBottles(int customerId, int delta) async {
+  Future&lt;void&gt; adjustCustomerBottles(int customerId, int delta) async {
     final c = await getCustomerById(customerId);
     if (c == null) return;
     final next = (c.bottlesOwed + delta) < 0 ? 0 : (c.bottlesOwed + delta);
@@ -915,7 +916,7 @@ class DatabaseHelper {
     await db.update('customers', {'bottles_owed': next}, where: 'id = ?', whereArgs: [customerId]);
   }
 
-  Future<int> deleteCustomer(int id) async {
+  Future&lt;int&gt; deleteCustomer(int id) async {
     final db = await database;
     await db.delete('deliveries', where: 'customer_id = ?', whereArgs: [id]);
     await db.delete('payments', where: 'customer_id = ?', whereArgs: [id]);
@@ -936,12 +937,12 @@ class DatabaseHelper {
     return map;
   }
 
-  Future<void> upsertDelivery(DeliveryEntry entry) async {
+  Future&lt;void&gt; upsertDelivery(DeliveryEntry entry) async {
     final db = await database;
     await db.insert('deliveries', entry.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  Future<void> deleteDelivery(int customerId, String date, String shift) async {
+  Future&lt;void&gt; deleteDelivery(int customerId, String date, String shift) async {
     final db = await database;
     await db.delete(
       'deliveries',
@@ -951,15 +952,15 @@ class DatabaseHelper {
   }
 
   // ---- PAYMENTS ----
-  Future<int> insertPayment(PaymentEntry payment) async {
+  Future&lt;int&gt; insertPayment(PaymentEntry payment) async {
     final db = await database;
     return db.insert('payments', payment.toMap());
   }
 
-  Future<List<CustomerBillSummary>> getMonthlyBills(String monthPrefix) async {
+  Future<List&lt;CustomerBillSummary&gt;> getMonthlyBills(String monthPrefix) async {
     final db = await database;
     final customers = await getCustomers();
-    final summaries = <CustomerBillSummary>[];
+    final summaries = &lt;CustomerBillSummary&gt;[];
 
     for (final c in customers) {
       final delRows = await db.query(
@@ -1001,7 +1002,7 @@ class DatabaseHelper {
     return summaries;
   }
 
-  Future<MonthlyEarningsSummary> getMonthlyEarnings(String monthPrefix) async {
+  Future&lt;MonthlyEarningsSummary&gt; getMonthlyEarnings(String monthPrefix) async {
     final db = await database;
     final bills = await getMonthlyBills(monthPrefix);
     double totalBilled = 0;
@@ -1049,7 +1050,7 @@ class DatabaseHelper {
     );
   }
 
-  Future<String> buildMonthlyCsv(String monthPrefix) async {
+  Future&lt;String&gt; buildMonthlyCsv(String monthPrefix) async {
     final bills = await getMonthlyBills(monthPrefix);
     final buf = StringBuffer()
       ..writeln('Customer,Phone,Shift,Container,Bottles Owed,Entries,Total Liters,Milk Total,Opening Balance,Paid,Net Due');
@@ -1080,12 +1081,12 @@ class DatabaseHelper {
     return DailyLock.fromMap(rows.first);
   }
 
-  Future<void> saveDailyLock(DailyLock lock) async {
+  Future&lt;void&gt; saveDailyLock(DailyLock lock) async {
     final db = await database;
     await db.insert('daily_locks', lock.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  Future<void> deleteDailyLock(String date) async {
+  Future&lt;void&gt; deleteDailyLock(String date) async {
     final db = await database;
     await db.delete('daily_locks', where: 'date = ?', whereArgs: [date]);
   }
@@ -1105,34 +1106,34 @@ class DatabaseHelper {
   }
 
   // ---- FARM: BUFFALOES ----
-  Future<List<Buffalo>> getBuffaloes() async {
+  Future<List&lt;Buffalo&gt;> getBuffaloes() async {
     final db = await database;
     final rows = await db.query('buffaloes', orderBy: 'name ASC');
     return rows.map((e) => Buffalo.fromMap(e)).toList();
   }
 
-  Future<int> insertBuffalo(Buffalo b) async {
+  Future&lt;int&gt; insertBuffalo(Buffalo b) async {
     final db = await database;
     return db.insert('buffaloes', b.toMap());
   }
 
-  Future<int> updateBuffalo(Buffalo b) async {
+  Future&lt;int&gt; updateBuffalo(Buffalo b) async {
     final db = await database;
     return db.update('buffaloes', b.toMap(), where: 'id = ?', whereArgs: [b.id]);
   }
 
-  Future<int> deleteBuffalo(int id) async {
+  Future&lt;int&gt; deleteBuffalo(int id) async {
     final db = await database;
     return db.delete('buffaloes', where: 'id = ?', whereArgs: [id]);
   }
 
   // ---- FARM: MILK YIELDS ----
-  Future<int> insertMilkYield(MilkYieldEntry entry) async {
+  Future&lt;int&gt; insertMilkYield(MilkYieldEntry entry) async {
     final db = await database;
     return db.insert('milk_yields', entry.toMap());
   }
 
-  Future<double> getDayYieldTotal(String date) async {
+  Future&lt;double&gt; getDayYieldTotal(String date) async {
     final db = await database;
     final res = await db.rawQuery(
       'SELECT COALESCE(SUM(liters), 0) AS total FROM milk_yields WHERE date = ?',
@@ -1141,7 +1142,7 @@ class DatabaseHelper {
     return (res.first['total'] as num?)?.toDouble() ?? 0.0;
   }
 
-  Future<double> getMonthlyYieldTotal(String monthPrefix) async {
+  Future&lt;double&gt; getMonthlyYieldTotal(String monthPrefix) async {
     final db = await database;
     final res = await db.rawQuery(
       'SELECT COALESCE(SUM(liters), 0) AS total FROM milk_yields WHERE date LIKE ?',
@@ -1150,10 +1151,10 @@ class DatabaseHelper {
     return (res.first['total'] as num?)?.toDouble() ?? 0.0;
   }
 
-  Future<List<DailyYieldPoint>> getLast7DaysYields() async {
+  Future<List&lt;DailyYieldPoint&gt;> getLast7DaysYields() async {
     final db = await database;
     final now = DateTime.now();
-    final points = <DailyYieldPoint>[];
+    final points = &lt;DailyYieldPoint&gt;[];
     for (int i = 6; i >= 0; i--) {
       final d = now.subtract(Duration(days: i));
       final key = DateFormat('yyyy-MM-dd').format(d);
@@ -1175,29 +1176,29 @@ class DatabaseHelper {
   }
 
   // ---- FARM: FODDER STOCK ----
-  Future<List<FodderItem>> getFodderItems() async {
+  Future<List&lt;FodderItem&gt;> getFodderItems() async {
     final db = await database;
     final rows = await db.query('fodder_stock', orderBy: 'name ASC');
     return rows.map((e) => FodderItem.fromMap(e)).toList();
   }
 
-  Future<int> insertFodder(FodderItem item) async {
+  Future&lt;int&gt; insertFodder(FodderItem item) async {
     final db = await database;
     return db.insert('fodder_stock', item.toMap());
   }
 
-  Future<int> updateFodder(FodderItem item) async {
+  Future&lt;int&gt; updateFodder(FodderItem item) async {
     final db = await database;
     return db.update('fodder_stock', item.toMap(), where: 'id = ?', whereArgs: [item.id]);
   }
 
-  Future<int> deleteFodder(int id) async {
+  Future&lt;int&gt; deleteFodder(int id) async {
     final db = await database;
     return db.delete('fodder_stock', where: 'id = ?', whereArgs: [id]);
   }
 
   // ---- FARM: EXPENSES ----
-  Future<List<FarmExpense>> getExpensesForMonth(String monthPrefix) async {
+  Future<List&lt;FarmExpense&gt;> getExpensesForMonth(String monthPrefix) async {
     final db = await database;
     final rows = await db.query(
       'farm_expenses',
@@ -1208,7 +1209,7 @@ class DatabaseHelper {
     return rows.map((e) => FarmExpense.fromMap(e)).toList();
   }
 
-  Future<double> getMonthlyExpenseTotal(String monthPrefix) async {
+  Future&lt;double&gt; getMonthlyExpenseTotal(String monthPrefix) async {
     final db = await database;
     final res = await db.rawQuery(
       'SELECT COALESCE(SUM(amount), 0) AS total FROM farm_expenses WHERE date LIKE ?',
@@ -1217,12 +1218,12 @@ class DatabaseHelper {
     return (res.first['total'] as num?)?.toDouble() ?? 0.0;
   }
 
-  Future<int> insertExpense(FarmExpense e) async {
+  Future&lt;int&gt; insertExpense(FarmExpense e) async {
     final db = await database;
     return db.insert('farm_expenses', e.toMap());
   }
 
-  Future<int> deleteExpense(int id) async {
+  Future&lt;int&gt; deleteExpense(int id) async {
     final db = await database;
     return db.delete('farm_expenses', where: 'id = ?', whereArgs: [id]);
   }
@@ -1239,7 +1240,9 @@ class SettingsService {
   static final SettingsService instance = SettingsService._();
 
   static const _upiIdKey = 'upi_id';
+  static const _appNameKey = 'app_name';
   static const _dairyNameKey = 'dairy_name';
+  static const _logoPathKey = 'logo_path';
   static const _defaultRateKey = 'default_rate';
   static const _bottleDepositKey = 'bottle_deposit';
   static const _darkModeKey = 'dark_mode_amoled';
@@ -1254,93 +1257,135 @@ class SettingsService {
   static const _homeLngKey = 'home_farm_lng';
   static const _returnToFarmKey = 'return_to_farm';
 
-  final ValueNotifier<bool> isDarkMode = ValueNotifier<bool>(false);
-  final ValueNotifier<bool> eveningShiftEnabled = ValueNotifier<bool>(false);
+  final ValueNotifier&lt;bool&gt; isDarkMode = ValueNotifier&lt;bool&gt;(false);
+  final ValueNotifier&lt;bool&gt; eveningShiftEnabled = ValueNotifier&lt;bool&gt;(false);
+  final ValueNotifier&lt;String&gt; appName = ValueNotifier&lt;String&gt;('Milk Master');
+  final ValueNotifier&lt;String&gt; dairyName = ValueNotifier&lt;String&gt;('Milk Master Dairy');
+  final ValueNotifier<String?> logoPath = ValueNotifier<String?>(null);
 
-  Future<void> loadAll() async {
+  Future&lt;void&gt; loadAll() async {
     final prefs = await SharedPreferences.getInstance();
     isDarkMode.value = prefs.getBool(_darkModeKey) ?? false;
     eveningShiftEnabled.value = prefs.getBool(_eveningShiftKey) ?? false;
+    appName.value = prefs.getString(_appNameKey) ?? 'Milk Master';
+    dairyName.value = prefs.getString(_dairyNameKey) ?? 'Milk Master Dairy';
+    logoPath.value = prefs.getString(_logoPathKey);
   }
 
-  Future<void> setDarkMode(bool value) async {
+  Future&lt;void&gt; setDarkMode(bool value) async {
     isDarkMode.value = value;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_darkModeKey, value);
   }
 
-  Future<void> setEveningShiftEnabled(bool value) async {
+  Future&lt;void&gt; setEveningShiftEnabled(bool value) async {
     eveningShiftEnabled.value = value;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_eveningShiftKey, value);
   }
 
-  Future<int> getMorningCutoffHour() async {
+  Future&lt;int&gt; getMorningCutoffHour() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getInt(_morningCutoffHourKey) ?? 9;
   }
 
-  Future<void> setMorningCutoffHour(int hour) async {
+  Future&lt;void&gt; setMorningCutoffHour(int hour) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_morningCutoffHourKey, hour);
   }
 
-  Future<int> getEveningStartHour() async {
+  Future&lt;int&gt; getEveningStartHour() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getInt(_eveningStartHourKey) ?? 18;
   }
 
-  Future<void> setEveningStartHour(int hour) async {
+  Future&lt;void&gt; setEveningStartHour(int hour) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_eveningStartHourKey, hour);
   }
 
-  Future<bool> isCowMooAlertEnabled() async {
+  Future&lt;bool&gt; isCowMooAlertEnabled() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getBool(_cowMooAlertKey) ?? true;
   }
 
-  Future<void> setCowMooAlertEnabled(bool value) async {
+  Future&lt;void&gt; setCowMooAlertEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_cowMooAlertKey, value);
   }
 
-  Future<String> getUpiId() async {
+  Future&lt;String&gt; getUpiId() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_upiIdKey) ?? '';
   }
 
-  Future<void> setUpiId(String upiId) async {
+  Future&lt;void&gt; setUpiId(String upiId) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_upiIdKey, upiId.trim());
   }
 
-  Future<String> getDairyName() async {
+  Future&lt;String&gt; getAppName() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_dairyNameKey) ?? 'Milk Master Dairy';
+    final val = prefs.getString(_appNameKey) ?? 'Milk Master';
+    appName.value = val;
+    return val;
   }
 
-  Future<void> setDairyName(String name) async {
+  Future&lt;void&gt; setAppName(String name) async {
+    final clean = name.trim().isEmpty ? 'Milk Master' : name.trim();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_dairyNameKey, name.trim().isEmpty ? 'Milk Master Dairy' : name.trim());
+    await prefs.setString(_appNameKey, clean);
+    appName.value = clean;
   }
 
-  Future<double> getDefaultRate() async {
+  Future<String?> getLogoPath() async {
+    final prefs = await SharedPreferences.getInstance();
+    final val = prefs.getString(_logoPathKey);
+    logoPath.value = val;
+    return val;
+  }
+
+  Future&lt;void&gt; setLogoPath(String? path) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (path == null || path.trim().isEmpty) {
+      await prefs.remove(_logoPathKey);
+      logoPath.value = null;
+    } else {
+      await prefs.setString(_logoPathKey, path.trim());
+      logoPath.value = path.trim();
+    }
+  }
+
+  Future&lt;String&gt; getDairyName() async {
+    final prefs = await SharedPreferences.getInstance();
+    final val = prefs.getString(_dairyNameKey) ?? 'Milk Master Dairy';
+    dairyName.value = val;
+    return val;
+  }
+
+  Future&lt;void&gt; setDairyName(String name) async {
+    final clean = name.trim().isEmpty ? 'Milk Master Dairy' : name.trim();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_dairyNameKey, clean);
+    dairyName.value = clean;
+  }
+
+  Future&lt;double&gt; getDefaultRate() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getDouble(_defaultRateKey) ?? 70.0;
   }
 
-  Future<void> setDefaultRate(double rate) async {
+  Future&lt;void&gt; setDefaultRate(double rate) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_defaultRateKey, rate);
   }
 
-  Future<double> getBottleDeposit() async {
+  Future&lt;double&gt; getBottleDeposit() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getDouble(_bottleDepositKey) ?? 50.0;
   }
 
-  Future<void> setBottleDeposit(double deposit) async {
+  Future&lt;void&gt; setBottleDeposit(double deposit) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_bottleDepositKey, deposit);
   }
@@ -1355,33 +1400,33 @@ class SettingsService {
     return prefs.getDouble(_homeLngKey);
   }
 
-  Future<void> setHomePin(double lat, double lng) async {
+  Future&lt;void&gt; setHomePin(double lat, double lng) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_homeLatKey, lat);
     await prefs.setDouble(_homeLngKey, lng);
   }
 
-  Future<bool> isReturnToFarmEnabled() async {
+  Future&lt;bool&gt; isReturnToFarmEnabled() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getBool(_returnToFarmKey) ?? false;
   }
 
-  Future<void> setReturnToFarmEnabled(bool value) async {
+  Future&lt;void&gt; setReturnToFarmEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_returnToFarmKey, value);
   }
 
-  Future<bool> isReminderEnabled() async {
+  Future&lt;bool&gt; isReminderEnabled() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getBool(_reminderEnabledKey) ?? false;
   }
 
-  Future<void> setReminderEnabled(bool enabled) async {
+  Future&lt;void&gt; setReminderEnabled(bool enabled) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_reminderEnabledKey, enabled);
   }
 
-  Future<void> saveNotificationNote(String note) async {
+  Future&lt;void&gt; saveNotificationNote(String note) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_lastNotifNoteKey, note.trim());
     await prefs.setString(_lastNotifNoteTimeKey, DateTime.now().toIso8601String());
@@ -1504,14 +1549,14 @@ class DairyEngine {
     return digits;
   }
 
-  static Future<bool> sendQrDirectlyToWhatsApp({
+  static Future&lt;bool&gt; sendQrDirectlyToWhatsApp({
     required File qrImageFile,
     required String message,
     required String phone,
   }) async {
     final normalizedPhone = normalizePhoneForWhatsApp(phone);
     try {
-      final sent = await _whatsappChannel.invokeMethod<bool>(
+      final sent = await _whatsappChannel.invokeMethod&lt;bool&gt;(
         'sendImageToWhatsApp',
         {
           'path': qrImageFile.path,
@@ -1530,7 +1575,7 @@ class DairyEngine {
     return false;
   }
 
-  static Future<bool> openWhatsAppTextBill({
+  static Future&lt;bool&gt; openWhatsAppTextBill({
     required String phone,
     required String message,
   }) async {
@@ -1541,7 +1586,7 @@ class DairyEngine {
     return launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
-  static Future<void> backupDatabase() async {
+  static Future&lt;void&gt; backupDatabase() async {
     final path = await DatabaseHelper.instance.getDatabaseFilePath();
     final file = File(path);
     if (await file.exists()) {
@@ -1553,7 +1598,7 @@ class DairyEngine {
     }
   }
 
-  static Future<void> exportMonthlyCsv(String monthPrefix) async {
+  static Future&lt;void&gt; exportMonthlyCsv(String monthPrefix) async {
     final csv = await DatabaseHelper.instance.buildMonthlyCsv(monthPrefix);
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/milk_master_$monthPrefix.csv');
@@ -1566,7 +1611,7 @@ class DairyEngine {
   }
 
   /// Parses quick order text notes like "Ravi +500ml", "Sita skip", "Mohan 1L".
-  static Map<String, dynamic>? parseOrderLine(String rawLine, List<Customer> customers) {
+  static Map<String, dynamic>? parseOrderLine(String rawLine, List&lt;Customer&gt; customers) {
     final line = rawLine.trim();
     if (line.isEmpty) return null;
     final lower = line.toLowerCase();
@@ -1627,11 +1672,11 @@ const String kActionRemind10Min = 'action_remind_10_min';
 const String kActionMarkDeliveredPrefix = 'mark_delivered:';
 
 @pragma('vm:entry-point')
-Future<void> notificationTapBackground(NotificationResponse response) async {
+Future&lt;void&gt; notificationTapBackground(NotificationResponse response) async {
   await _handleNotificationAction(response);
 }
 
-Future<void> _handleNotificationAction(NotificationResponse response) async {
+Future&lt;void&gt; _handleNotificationAction(NotificationResponse response) async {
   final actionId = response.actionId ?? '';
   if (actionId == kActionRemind10Min) {
     await NotificationService.instance.scheduleSnooze10Min();
@@ -1674,7 +1719,7 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
-  Future<void> init() async {
+  Future&lt;void&gt; init() async {
     if (_initialized) return;
     tz.initializeTimeZones();
 
@@ -1703,13 +1748,13 @@ class NotificationService {
         channelDescription: 'Reminder with quick note input, Open, and Remind in 10 min buttons',
         importance: Importance.high,
         priority: Priority.high,
-        actions: <AndroidNotificationAction>[
+        actions: &lt;AndroidNotificationAction&gt;[
           AndroidNotificationAction(
             kActionEnterDetails,
             'Enter Details',
             showsUserInterface: false,
             allowGeneratedReplies: true,
-            inputs: <AndroidNotificationActionInput>[
+            inputs: &lt;AndroidNotificationActionInput&gt;[
               AndroidNotificationActionInput(
                 label: 'Type delivery note or pending milk details...',
               ),
@@ -1732,7 +1777,7 @@ class NotificationService {
   }
 
   /// Sends a proximity alert with custom Cow Moo sound + quick "Mark Delivered" button.
-  Future<void> showCowMooPassByAlert({
+  Future&lt;void&gt; showCowMooPassByAlert({
     required Customer customer,
     required String shift,
     required double distanceMeters,
@@ -1748,7 +1793,7 @@ class NotificationService {
         priority: Priority.max,
         sound: const RawResourceAndroidNotificationSound('cow_moo'),
         playSound: true,
-        actions: <AndroidNotificationAction>[
+        actions: &lt;AndroidNotificationAction&gt;[
           AndroidNotificationAction(
             actionId,
             'Mark Delivered (${formatMilkQty(customer.defaultLiters)})',
@@ -1772,7 +1817,7 @@ class NotificationService {
     );
   }
 
-  Future<void> showTestCowMooAlert() async {
+  Future&lt;void&gt; showTestCowMooAlert() async {
     await init();
     const details = NotificationDetails(
       android: AndroidNotificationDetails(
@@ -1793,7 +1838,7 @@ class NotificationService {
     );
   }
 
-  Future<void> showTestReminder() async {
+  Future&lt;void&gt; showTestReminder() async {
     await init();
     await _plugin.show(
       930,
@@ -1803,7 +1848,7 @@ class NotificationService {
     );
   }
 
-  Future<void> scheduleSnooze10Min() async {
+  Future&lt;void&gt; scheduleSnooze10Min() async {
     await init();
     final scheduled = tz.TZDateTime.now(tz.local).add(const Duration(minutes: 10));
     await _plugin.zonedSchedule(
@@ -1817,7 +1862,7 @@ class NotificationService {
     );
   }
 
-  Future<void> scheduleDaily930PmReminder() async {
+  Future&lt;void&gt; scheduleDaily930PmReminder() async {
     await init();
     final now = tz.TZDateTime.now(tz.local);
     var scheduled = tz.TZDateTime(tz.local, now.year, now.month, now.day, 21, 30);
@@ -1838,7 +1883,7 @@ class NotificationService {
     await SettingsService.instance.setReminderEnabled(true);
   }
 
-  Future<void> cancelDailyReminder() async {
+  Future&lt;void&gt; cancelDailyReminder() async {
     await init();
     await _plugin.cancel(931);
     await SettingsService.instance.setReminderEnabled(false);
@@ -1860,11 +1905,11 @@ class ProximityMonitor {
   ProximityMonitor._();
   static final ProximityMonitor instance = ProximityMonitor._();
 
-  StreamSubscription<Position>? _sub;
-  final Set<String> _alertedToday = {};
+  StreamSubscription&lt;Position&gt;? _sub;
+  final Set&lt;String&gt; _alertedToday = {};
   String _lastDate = '';
 
-  Future<void> start() async {
+  Future&lt;void&gt; start() async {
     if (_sub != null) return;
     try {
       var perm = await Geolocator.checkPermission();
@@ -1883,7 +1928,7 @@ class ProximityMonitor {
     } catch (_) {}
   }
 
-  Future<void> _onPosition(Position pos) async {
+  Future&lt;void&gt; _onPosition(Position pos) async {
     final enabled = await SettingsService.instance.isCowMooAlertEnabled();
     if (!enabled) return;
 
@@ -1947,7 +1992,10 @@ EOF
 
 echo "=== Writing lib/features/settings/settings_screen.dart (v2.0) ==="
 cat << 'EOF' > lib/features/settings/settings_screen.dart
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:intl/intl.dart';
 import '../../core/services/dairy_engine.dart';
@@ -1959,11 +2007,13 @@ class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
   @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
+  State&lt;SettingsScreen&gt; createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State&lt;SettingsScreen&gt; {
+  final _appNameController = TextEditingController();
   final _dairyController = TextEditingController();
+  String? _logoPath;
   final _upiController = TextEditingController();
   final _rateController = TextEditingController();
   final _depositController = TextEditingController();
@@ -1983,8 +2033,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future&lt;void&gt; _load() async {
     final s = SettingsService.instance;
+    final appName = await s.getAppName();
+    final logoPath = await s.getLogoPath();
     final dairy = await s.getDairyName();
     final upi = await s.getUpiId();
     final rate = await s.getDefaultRate();
@@ -1996,6 +2048,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final hLng = await s.getHomeLng();
     if (!mounted) return;
     setState(() {
+      _appNameController.text = appName;
+      _logoPath = logoPath;
       _dairyController.text = dairy;
       _upiController.text = upi;
       _rateController.text = rate.toStringAsFixed(0);
@@ -2011,8 +2065,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
-  Future<void> _saveProfile() async {
+  Future&lt;void&gt; _saveProfile() async {
     final s = SettingsService.instance;
+    await s.setAppName(_appNameController.text);
     await s.setDairyName(_dairyController.text);
     await s.setUpiId(_upiController.text);
     final rate = double.tryParse(_rateController.text.trim()) ?? 70.0;
@@ -2025,7 +2080,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Future<void> _captureHomePin() async {
+  Future&lt;void&gt; _captureHomePin() async {
     try {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
@@ -2056,8 +2111,63 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future&lt;void&gt; _pickLogo() async {
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 512,
+        maxHeight: 512,
+        imageQuality: 85,
+      );
+      if (picked == null) return;
+      final docsDir = await getApplicationDocumentsDirectory();
+      final target = File('${docsDir.path}/branding_logo.png');
+      final bytes = await picked.readAsBytes();
+      await target.writeAsBytes(bytes, flush: true);
+      if (!mounted) return;
+      imageCache.clear();
+      imageCache.clearLiveImages();
+      await SettingsService.instance.setLogoPath(target.path);
+      if (!mounted) return;
+      setState(() => _logoPath = target.path);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Logo updated!')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not pick logo: $e')),
+      );
+    }
+  }
+
+  Future&lt;void&gt; _removeLogo() async {
+    try {
+      final p = _logoPath;
+      if (p != null) {
+        final f = File(p);
+        if (await f.exists()) await f.delete();
+      }
+      imageCache.clear();
+      imageCache.clearLiveImages();
+      await SettingsService.instance.setLogoPath(null);
+      if (!mounted) return;
+      setState(() => _logoPath = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Logo removed.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not remove logo: $e')),
+      );
+    }
+  }
+
   @override
   void dispose() {
+    _appNameController.dispose();
     _dairyController.dispose();
     _upiController.dispose();
     _rateController.dispose();
@@ -2090,15 +2200,84 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Dairy & Payment', style: Theme.of(context).textTheme.titleMedium),
+                        Text('Branding (Logo & Names)', style: Theme.of(context).textTheme.titleMedium),
                         const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Container(
+                              width: 64,
+                              height: 64,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(14),
+                                color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.5),
+                                border: Border.all(
+                                  color: Theme.of(context).colorScheme.outlineVariant,
+                                ),
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: (_logoPath != null && File(_logoPath!).existsSync())
+                                  ? Image.file(
+                                      File(_logoPath!),
+                                      key: ValueKey(_logoPath! + DateTime.now().millisecondsSinceEpoch.toString()),
+                                      fit: BoxFit.cover,
+                                    )
+                                  : Icon(
+                                      Icons.local_drink,
+                                      size: 32,
+                                      color: Theme.of(context).colorScheme.primary,
+                                    ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      FilledButton.tonalIcon(
+                                        onPressed: _pickLogo,
+                                        icon: const Icon(Icons.upload_outlined, size: 18),
+                                        label: Text(_logoPath == null ? 'Upload Logo' : 'Change Logo'),
+                                      ),
+                                      if (_logoPath != null)
+                                        TextButton.icon(
+                                          onPressed: _removeLogo,
+                                          icon: const Icon(Icons.delete_outline, size: 18),
+                                          label: const Text('Remove'),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Shows in app header & WhatsApp QR bills',
+                                    style: Theme.of(context).textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _appNameController,
+                          decoration: const InputDecoration(
+                            labelText: 'App Name (shown in app header)',
+                            prefixIcon: Icon(Icons.apps_outlined),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
                         TextField(
                           controller: _dairyController,
                           decoration: const InputDecoration(
-                            labelText: 'Dairy Name',
+                            labelText: 'Dairy Farm Name (shown on bills & QR)',
                             prefixIcon: Icon(Icons.storefront_outlined),
                           ),
                         ),
+                        const Divider(height: 24),
+                        Text('Payment & Defaults', style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 10),
                         const SizedBox(height: 10),
                         TextField(
                           controller: _upiController,
@@ -2289,6 +2468,7 @@ EOF
 
 echo "=== Writing lib/features/deliveries/deliveries_tab.dart ==="
 cat << 'EOF' > lib/features/deliveries/deliveries_tab.dart
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/db/database_helper.dart';
@@ -2300,16 +2480,16 @@ class DeliveriesTab extends StatefulWidget {
   const DeliveriesTab({super.key});
 
   @override
-  State<DeliveriesTab> createState() => _DeliveriesTabState();
+  State&lt;DeliveriesTab&gt; createState() => _DeliveriesTabState();
 }
 
-class _DeliveriesTabState extends State<DeliveriesTab> {
+class _DeliveriesTabState extends State&lt;DeliveriesTab&gt; {
   double _todayFarmYield = 0.0;
   DateTime _selectedDate = DateTime.now();
   String _activeShift = 'morning';
   String _searchQuery = '';
   bool _onlyUnmarked = false;
-  List<Customer> _customers = [];
+  List&lt;Customer&gt; _customers = [];
   Map<int, DeliveryEntry> _deliveries = {};
   bool _isLocked = false;
   bool _loading = true;
@@ -2324,7 +2504,7 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
     _loadData();
   }
 
-  Future<void> _loadData() async {
+  Future&lt;void&gt; _loadData() async {
     setState(() => _loading = true);
     final customers = await DatabaseHelper.instance.getCustomers();
     final fy = await DatabaseHelper.instance.getDayYieldTotal(_dateKey);
@@ -2340,7 +2520,7 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
     });
   }
 
-  Future<void> _updateDelivery(Customer customer, double liters, bool delivered, {String note = ''}) async {
+  Future&lt;void&gt; _updateDelivery(Customer customer, double liters, bool delivered, {String note = ''}) async {
     if (_isLocked) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('This day is locked. Unlock it in the 10PM Lock tab to edit.')),
@@ -2378,27 +2558,27 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
     await _loadData();
   }
 
-  Future<void> _confirmResumeCustomer(Customer customer) async {
+  Future&lt;void&gt; _confirmResumeCustomer(Customer customer) async {
     await DatabaseHelper.instance.updateCustomer(
       customer.copyWith(isPaused: false, clearResumeDate: true),
     );
     await _loadData();
   }
 
-  Future<void> _keepPausedCustomer(Customer customer) async {
+  Future&lt;void&gt; _keepPausedCustomer(Customer customer) async {
     await DatabaseHelper.instance.updateCustomer(
       customer.copyWith(isPaused: true, clearResumeDate: true),
     );
     await _loadData();
   }
 
-  Future<void> _showPauseDialog(Customer customer) async {
+  Future&lt;void&gt; _showPauseDialog(Customer customer) async {
     if (customer.isPaused) {
       await _confirmResumeCustomer(customer);
       return;
     }
     DateTime? selectedResumeDate;
-    final action = await showDialog<bool>(
+    final action = await showDialog&lt;bool&gt;(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
@@ -2459,7 +2639,7 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
     }
   }
 
-  Future<void> _showAddOrEditCustomerDialog([Customer? existing]) async {
+  Future&lt;void&gt; _showAddOrEditCustomerDialog([Customer? existing]) async {
     final defaultRate = await SettingsService.instance.getDefaultRate();
     final eveningEnabled = SettingsService.instance.eveningShiftEnabled.value;
     if (!mounted) return;
@@ -2690,7 +2870,40 @@ class _DeliveriesTabState extends State<DeliveriesTab> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Milk Master'),
+        title: ValueListenableBuilder<String?>(
+          valueListenable: SettingsService.instance.logoPath,
+          builder: (context, logoPath, _) {
+            final hasLogo = logoPath != null && File(logoPath).existsSync();
+            return ValueListenableBuilder<String>(
+              valueListenable: SettingsService.instance.appName,
+              builder: (context, appName, _) {
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (hasLogo) ...[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.file(
+                          File(logoPath),
+                          width: 28,
+                          height: 28,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Flexible(
+                      child: Text(
+                        appName,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        ),
         actions: [
           IconButton(
             tooltip: 'Settings',
@@ -3064,14 +3277,15 @@ class BillQrSheet extends StatefulWidget {
   });
 
   @override
-  State<BillQrSheet> createState() => _BillQrSheetState();
+  State&lt;BillQrSheet&gt; createState() => _BillQrSheetState();
 }
 
-class _BillQrSheetState extends State<BillQrSheet> {
+class _BillQrSheetState extends State&lt;BillQrSheet&gt; {
   final GlobalKey _qrCardKey = GlobalKey();
   late final TextEditingController _amountController;
   String _upiId = '';
   String _dairyName = 'Milk Master Dairy';
+  String? _logoPath;
   bool _includeDateWise = true;
   bool _sharing = false;
 
@@ -3084,19 +3298,21 @@ class _BillQrSheetState extends State<BillQrSheet> {
     _loadSettings();
   }
 
-  Future<void> _loadSettings() async {
+  Future&lt;void&gt; _loadSettings() async {
     final upi = await SettingsService.instance.getUpiId();
     final dairy = await SettingsService.instance.getDairyName();
+    final logo = await SettingsService.instance.getLogoPath();
     if (!mounted) return;
     setState(() {
       _upiId = upi;
       _dairyName = dairy;
+      _logoPath = logo;
     });
   }
 
   double get _currentAmount => double.tryParse(_amountController.text.trim()) ?? widget.summary.netDue;
 
-  Future<void> _sendQrDirectlyToWhatsApp() async {
+  Future&lt;void&gt; _sendQrDirectlyToWhatsApp() async {
     if (_upiId.trim().isEmpty) {
       await Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const SettingsScreen()),
@@ -3242,9 +3458,22 @@ class _BillQrSheetState extends State<BillQrSheet> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (_logoPath != null && File(_logoPath!).existsSync()) ...[
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.file(
+                            File(_logoPath!),
+                            width: 48,
+                            height: 48,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
                       Text(
                         _dairyName,
                         style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: Color(0xFF1B5E20)),
+                        textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -3331,14 +3560,14 @@ class FinanceTab extends StatefulWidget {
   const FinanceTab({super.key});
 
   @override
-  State<FinanceTab> createState() => _FinanceTabState();
+  State&lt;FinanceTab&gt; createState() => _FinanceTabState();
 }
 
-class _FinanceTabState extends State<FinanceTab> {
+class _FinanceTabState extends State&lt;FinanceTab&gt; {
   int _mode = 0; // 0: Bills & QR, 1: Earnings & P&L
   String _filter = 'All'; // All, Unpaid, Overdue, Paid
   DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month, 1);
-  List<CustomerBillSummary> _bills = [];
+  List&lt;CustomerBillSummary&gt; _bills = [];
   MonthlyEarningsSummary? _earnings;
   bool _loading = true;
 
@@ -3351,7 +3580,7 @@ class _FinanceTabState extends State<FinanceTab> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future&lt;void&gt; _load() async {
     final bills = await DatabaseHelper.instance.getMonthlyBills(_monthPrefix);
     final earnings = await DatabaseHelper.instance.getMonthlyEarnings(_monthPrefix);
     if (!mounted) return;
@@ -3362,7 +3591,7 @@ class _FinanceTabState extends State<FinanceTab> {
     });
   }
 
-  Future<void> _recordPayment(CustomerBillSummary b) async {
+  Future&lt;void&gt; _recordPayment(CustomerBillSummary b) async {
     final amtCtrl = TextEditingController(text: b.netDue.toStringAsFixed(0));
     final noteCtrl = TextEditingController();
     String mode = 'UPI';
@@ -3419,7 +3648,7 @@ class _FinanceTabState extends State<FinanceTab> {
     );
   }
 
-  List<CustomerBillSummary> get _filteredBills {
+  List&lt;CustomerBillSummary&gt; get _filteredBills {
     if (_filter == 'Unpaid') return _bills.where((b) => b.netDue > 0.5).toList();
     if (_filter == 'Overdue') return _bills.where((b) => b.isOverdue).toList();
     if (_filter == 'Paid') return _bills.where((b) => b.isPaid).toList();
@@ -3692,15 +3921,15 @@ class FarmTab extends StatefulWidget {
   const FarmTab({super.key});
 
   @override
-  State<FarmTab> createState() => _FarmTabState();
+  State&lt;FarmTab&gt; createState() => _FarmTabState();
 }
 
-class _FarmTabState extends State<FarmTab> {
+class _FarmTabState extends State&lt;FarmTab&gt; {
   int _section = 0; // 0: Yield & Herd, 1: Fodder, 2: Expenses
-  List<Buffalo> _buffaloes = [];
-  List<DailyYieldPoint> _yieldPoints = [];
-  List<FodderItem> _fodder = [];
-  List<FarmExpense> _expenses = [];
+  List&lt;Buffalo&gt; _buffaloes = [];
+  List&lt;DailyYieldPoint&gt; _yieldPoints = [];
+  List&lt;FodderItem&gt; _fodder = [];
+  List&lt;FarmExpense&gt; _expenses = [];
   double _todayYield = 0;
   double _todayDemand = 0;
   double _monthlyYield = 0;
@@ -3716,7 +3945,7 @@ class _FarmTabState extends State<FarmTab> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future&lt;void&gt; _load() async {
     final db = DatabaseHelper.instance;
     final buffaloes = await db.getBuffaloes();
     final points = await db.getLast7DaysYields();
@@ -3746,7 +3975,7 @@ class _FarmTabState extends State<FarmTab> {
     });
   }
 
-  Future<void> _showLogYieldDialog() async {
+  Future&lt;void&gt; _showLogYieldDialog() async {
     final litersCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
     String shift = DateTime.now().hour < 14 ? 'morning' : 'evening';
@@ -3817,7 +4046,7 @@ class _FarmTabState extends State<FarmTab> {
     );
   }
 
-  Future<void> _showBuffaloDialog({Buffalo? existing}) async {
+  Future&lt;void&gt; _showBuffaloDialog({Buffalo? existing}) async {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final tagCtrl = TextEditingController(text: existing?.tagId ?? '');
     final notesCtrl = TextEditingController(text: existing?.notes ?? '');
@@ -3884,7 +4113,7 @@ class _FarmTabState extends State<FarmTab> {
     );
   }
 
-  Future<void> _showFodderDialog({FodderItem? existing}) async {
+  Future&lt;void&gt; _showFodderDialog({FodderItem? existing}) async {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final qtyCtrl = TextEditingController(text: existing?.quantity.toStringAsFixed(1) ?? '');
     final useCtrl = TextEditingController(text: existing?.dailyUsage.toStringAsFixed(1) ?? '10');
@@ -3969,7 +4198,7 @@ class _FarmTabState extends State<FarmTab> {
     );
   }
 
-  Future<void> _showExpenseDialog() async {
+  Future&lt;void&gt; _showExpenseDialog() async {
     final amtCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
     String category = 'Feed/Fodder';
@@ -4317,7 +4546,7 @@ class _MiniStat extends StatelessWidget {
 }
 
 class _YieldChartPainter extends CustomPainter {
-  final List<DailyYieldPoint> points;
+  final List&lt;DailyYieldPoint&gt; points;
   final Color textColor;
 
   _YieldChartPainter({required this.points, required this.textColor});
@@ -4403,17 +4632,17 @@ class RouteTab extends StatefulWidget {
   const RouteTab({super.key});
 
   @override
-  State<RouteTab> createState() => _RouteTabState();
+  State&lt;RouteTab&gt; createState() => _RouteTabState();
 }
 
-class _RouteTabState extends State<RouteTab> {
+class _RouteTabState extends State&lt;RouteTab&gt; {
   LatLng? _homePin;
   bool _returnToFarm = false;
   final MapController _mapController = MapController();
   String _activeShift = 'morning';
   String _travelMode = 'two_wheeler'; // 'two_wheeler' or 'walking'
   bool _onlyUndelivered = true;
-  List<Customer> _allCustomers = [];
+  List&lt;Customer&gt; _allCustomers = [];
   Map<int, DeliveryEntry> _todayDeliveries = {};
   LatLng _center = const LatLng(17.1489, 78.6470);
   LatLng? _currentGps;
@@ -4429,7 +4658,7 @@ class _RouteTabState extends State<RouteTab> {
     _loadRoute();
   }
 
-  Future<void> _loadRoute() async {
+  Future&lt;void&gt; _loadRoute() async {
     final customers = await DatabaseHelper.instance.getCustomers();
     final deliveries = await DatabaseHelper.instance.getDeliveriesForDate(_todayKey, shift: _activeShift);
     final homeLat = await SettingsService.instance.getHomeLat();
@@ -4467,8 +4696,8 @@ class _RouteTabState extends State<RouteTab> {
 
   /// Shortest-path optimizer: Nearest-Neighbor followed by 2-Opt local search.
   /// Minimizes total distance across all 15-20+ daily stops in milliseconds.
-  List<Customer> _optimizeRouteOrder(List<Customer> stops, LatLng start) {
-    if (stops.length <= 2) return List<Customer>.from(stops);
+  List&lt;Customer&gt; _optimizeRouteOrder(List&lt;Customer&gt; stops, LatLng start) {
+    if (stops.length <= 2) return List&lt;Customer&gt;.from(stops);
 
     double dist(double lat1, double lng1, double lat2, double lng2) {
       return Geolocator.distanceBetween(lat1, lng1, lat2, lng2);
@@ -4538,7 +4767,7 @@ class _RouteTabState extends State<RouteTab> {
     return tour;
   }
 
-  double _calculateTotalDistanceMeters(List<Customer> ordered, LatLng start) {
+  double _calculateTotalDistanceMeters(List&lt;Customer&gt; ordered, LatLng start) {
     if (ordered.isEmpty) return 0.0;
     double total = Geolocator.distanceBetween(
       start.latitude,
@@ -4558,7 +4787,7 @@ class _RouteTabState extends State<RouteTab> {
   }
 
   /// Launches Google Maps multi-stop Directions URL for a batch (up to 10 stops: 9 waypoints + destination).
-  Future<void> _launchGoogleMapsBatch(List<Customer> batch, LatLng origin) async {
+  Future&lt;void&gt; _launchGoogleMapsBatch(List&lt;Customer&gt; batch, LatLng origin) async {
     if (batch.isEmpty) return;
     final dest = batch.last;
     final waypoints = batch.length > 1
@@ -4579,7 +4808,7 @@ class _RouteTabState extends State<RouteTab> {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
-  Future<void> _saveManualPin(Customer customer, LatLng point) async {
+  Future&lt;void&gt; _saveManualPin(Customer customer, LatLng point) async {
     await DatabaseHelper.instance.updateCustomer(
       customer.copyWith(latitude: point.latitude, longitude: point.longitude),
     );
@@ -4599,8 +4828,8 @@ class _RouteTabState extends State<RouteTab> {
     await _loadRoute();
   }
 
-  Future<void> _showPinOptionsSheet(Customer customer) async {
-    final choice = await showModalBottomSheet<String>(
+  Future&lt;void&gt; _showPinOptionsSheet(Customer customer) async {
+    final choice = await showModalBottomSheet&lt;String&gt;(
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(
@@ -4643,7 +4872,7 @@ class _RouteTabState extends State<RouteTab> {
     }
   }
 
-  Future<void> _pinCurrentLocation(Customer customer) async {
+  Future&lt;void&gt; _pinCurrentLocation(Customer customer) async {
     try {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
@@ -4670,7 +4899,7 @@ class _RouteTabState extends State<RouteTab> {
     }
   }
 
-  Future<void> _navigateToCustomer(Customer c) async {
+  Future&lt;void&gt; _navigateToCustomer(Customer c) async {
     final query = (c.latitude != null && c.longitude != null)
         ? '${c.latitude},${c.longitude}'
         : Uri.encodeComponent(c.address.isNotEmpty ? c.address : c.name);
@@ -5060,10 +5289,10 @@ class LockTab extends StatefulWidget {
   const LockTab({super.key});
 
   @override
-  State<LockTab> createState() => _LockTabState();
+  State&lt;LockTab&gt; createState() => _LockTabState();
 }
 
-class _LockTabState extends State<LockTab> {
+class _LockTabState extends State&lt;LockTab&gt; {
   Timer? _timer;
   DailyLock? _todayLock;
   Map<String, double> _totals = {'liters': 0, 'amount': 0};
@@ -5092,7 +5321,7 @@ class _LockTabState extends State<LockTab> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future&lt;void&gt; _load() async {
     final lock = await DatabaseHelper.instance.getLockForDate(_todayKey);
     final totals = await DatabaseHelper.instance.getDayTotals(_todayKey);
     final noteMap = await SettingsService.instance.getLastNotificationNote();
@@ -5127,7 +5356,7 @@ class _LockTabState extends State<LockTab> {
     return '${h.toString().padLeft(2, '0')}h ${m.toString().padLeft(2, '0')}m ${s.toString().padLeft(2, '0')}s until 10:00 PM Lock';
   }
 
-  Future<void> _applySmartNote(String text) async {
+  Future&lt;void&gt; _applySmartNote(String text) async {
     final customers = await DatabaseHelper.instance.getCustomers();
     final lines = text.split(RegExp(r'[\n,;]+'));
     int applied = 0;
@@ -5291,7 +5520,7 @@ import 'features/farm/farm_tab.dart';
 import 'features/lock/lock_tab.dart';
 import 'features/route/route_tab.dart';
 
-Future<void> main() async {
+Future&lt;void&gt; main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SettingsService.instance.loadAll();
   await NotificationService.instance.init();
@@ -5304,16 +5533,21 @@ class MilkMasterApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
+    return ValueListenableBuilder&lt;bool&gt;(
       valueListenable: SettingsService.instance.isDarkMode,
       builder: (context, isDark, _) {
-        return MaterialApp(
-          title: 'Milk Master',
+        return ValueListenableBuilder&lt;String&gt;(
+          valueListenable: SettingsService.instance.appName,
+          builder: (context, appName, _) {
+            return MaterialApp(
+              title: appName,
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light(),
           darkTheme: AppTheme.darkAmoled(),
           themeMode: isDark ? ThemeMode.dark : ThemeMode.light,
-          home: const HomeShell(),
+              home: const HomeShell(),
+            );
+          },
         );
       },
     );
@@ -5324,13 +5558,13 @@ class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
 
   @override
-  State<HomeShell> createState() => _HomeShellState();
+  State&lt;HomeShell&gt; createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State&lt;HomeShell&gt; {
   int _index = 0;
 
-  final List<Widget> _tabs = const [
+  final List&lt;Widget&gt; _tabs = const [
     DeliveriesTab(),
     RouteTab(),
     FarmTab(),
@@ -5380,12 +5614,12 @@ EOF
 
 echo "=== Writing Android FileProvider XML and Native Direct WhatsApp Share Channel ==="
 cat << 'EOF' > android/app/src/main/res/xml/file_paths.xml
-<?xml version="1.0" encoding="utf-8"?>
-<paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <cache-path name="cache" path="." />
-    <external-cache-path name="external_cache" path="." />
-    <files-path name="files" path="." />
-</paths>
+&lt;?xml version=&quot;1.0&quot; encoding=&quot;utf-8&quot;?&gt;
+&lt;paths xmlns:android=&quot;http://schemas.android.com/apk/res/android&quot;&gt;
+    &lt;cache-path name=&quot;cache&quot; path=&quot;.&quot; /&gt;
+    &lt;external-cache-path name=&quot;external_cache&quot; path=&quot;.&quot; /&gt;
+    &lt;files-path name=&quot;files&quot; path=&quot;.&quot; /&gt;
+&lt;/paths&gt;
 EOF
 
 mkdir -p android/app/src/main/kotlin/com/milkmaster/milk_master
@@ -5475,35 +5709,35 @@ manifest_path = Path("android/app/src/main/AndroidManifest.xml")
 manifest = manifest_path.read_text(encoding="utf-8")
 
 perms = [
-    '<uses-permission android:name="android.permission.INTERNET"/>',
-    '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>',
-    '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>',
-    '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>',
+    '&lt;uses-permission android:name=&quot;android.permission.INTERNET&quot;/&gt;',
+    '&lt;uses-permission android:name=&quot;android.permission.ACCESS_FINE_LOCATION&quot;/&gt;',
+    '&lt;uses-permission android:name=&quot;android.permission.ACCESS_COARSE_LOCATION&quot;/&gt;',
+    '&lt;uses-permission android:name=&quot;android.permission.POST_NOTIFICATIONS&quot;/&gt;',
 ]
 for p in perms:
     if p not in manifest:
         manifest = manifest.replace("<application", f"    {p}\n    <application", 1)
 
 if "com.whatsapp" not in manifest:
-    queries_block = """    <queries>
-        <package android:name="com.whatsapp"/>
-        <package android:name="com.whatsapp.w4b"/>
-    </queries>
+    queries_block = """    &lt;queries&gt;
+        &lt;package android:name=&quot;com.whatsapp&quot;/&gt;
+        &lt;package android:name=&quot;com.whatsapp.w4b&quot;/&gt;
+    &lt;/queries&gt;
     <application"""
     manifest = manifest.replace("<application", queries_block, 1)
 
 if "androidx.core.content.FileProvider" not in manifest:
-    provider_block = """        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
-    </application>"""
-    manifest = manifest.replace("</application>", provider_block, 1)
+    provider_block = """        &lt;provider
+            android:name=&quot;androidx.core.content.FileProvider&quot;
+            android:authorities=&quot;${applicationId}.fileprovider&quot;
+            android:exported=&quot;false&quot;
+            android:grantUriPermissions=&quot;true&quot;&gt;
+            &lt;meta-data
+                android:name=&quot;android.support.FILE_PROVIDER_PATHS&quot;
+                android:resource=&quot;@xml/file_paths&quot; /&gt;
+        &lt;/provider&gt;
+    &lt;/application&gt;"""
+    manifest = manifest.replace("&lt;/application&gt;", provider_block, 1)
 
 manifest_path.write_text(manifest, encoding="utf-8")
 
