@@ -12,7 +12,7 @@ cat << 'EOF' > pubspec.yaml
 name: milk_master
 description: "Milk Master v2.0 - Full solo dairy OS - herd & yield tracking, fodder & expenses, cost/L analytics, smart delivery shifts, glass bottle ledger, shortest-path satellite routing, and direct WhatsApp UPI QR billing."
 publish_to: 'none'
-version: 2.0.3+8
+version: 2.0.4+9
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -2662,7 +2662,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 18),
                 Center(
                   child: Text(
-                    'Milk Master v2.0.3 • Offline Solo Dairy OS',
+                    'Milk Master v2.0.4 • Offline Solo Dairy OS',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
@@ -5204,7 +5204,7 @@ class _RouteTabState extends State<RouteTab> {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
-                    '#${i + 1} ${c.name.split(' ').first} • ${formatMilkQty(c.defaultLiters)}',
+                    '#${i + 1} ${c.name.split(' ').first} • ${formatMilkQty(c.fixedQtyForShift(_activeShift))}',
                     style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -5257,105 +5257,10 @@ class _RouteTabState extends State<RouteTab> {
           ),
         ],
       ),
-      body: Column(
+      body: Stack(
         children: [
-          if (eveningEnabled)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: ChoiceChip(
-                      label: const Center(child: Text('Morning Route')),
-                      selected: _activeShift == 'morning',
-                      onSelected: (_) {
-                        setState(() {
-                          _activeShift = 'morning';
-                          _selectedCustomer = null;
-                        });
-                        _loadRoute();
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ChoiceChip(
-                      label: const Center(child: Text('Evening Route')),
-                      selected: _activeShift == 'evening',
-                      onSelected: (_) {
-                        setState(() {
-                          _activeShift = 'evening';
-                          _selectedCustomer = null;
-                        });
-                        _loadRoute();
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          // Travel mode + Today's Undelivered filter + Distance/ETA summary
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-            child: Row(
-              children: [
-                ChoiceChip(
-                  label: const Text('Bike'),
-                  selected: _travelMode == 'two_wheeler',
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (_) => setState(() => _travelMode = 'two_wheeler'),
-                ),
-                const SizedBox(width: 6),
-                ChoiceChip(
-                  label: const Text('Walk'),
-                  selected: _travelMode == 'walking',
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (_) => setState(() => _travelMode = 'walking'),
-                ),
-                const SizedBox(width: 6),
-                FilterChip(
-                  label: const Text('Remaining'),
-                  selected: _onlyUndelivered,
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (v) => setState(() => _onlyUndelivered = v),
-                ),
-                const Spacer(),
-                if (optimizedStops.isNotEmpty)
-                  Text(
-                    '${totalKm.toStringAsFixed(1)} km • ~$estTotalMin min',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (_pinningCustomer != null)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              color: Colors.green.shade700,
-              child: Row(
-                children: [
-                  const Icon(Icons.touch_app, color: Colors.white, size: 18),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Tap anywhere on the map to pin ${_pinningCustomer!.name}',
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => setState(() => _pinningCustomer = null),
-                    child: const Text('Cancel', style: TextStyle(color: Colors.white)),
-                  ),
-                ],
-              ),
-            ),
-          SizedBox(
-            height: _pinningCustomer != null ? 300 : 230,
+          // 1. Full-screen interactive map
+          Positioned.fill(
             child: FlutterMap(
               mapController: _mapController,
               options: MapOptions(
@@ -5405,98 +5310,252 @@ class _RouteTabState extends State<RouteTab> {
               ],
             ),
           ),
-          // Unified multi-stop Google Maps launch bar (handles 15-20+ stops cleanly!)
-          if (batches.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-              child: batches.length == 1
-                  ? SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: () => _launchGoogleMapsBatch(batches[0], startPoint),
-                        icon: const Icon(Icons.navigation),
-                        label: Text('Start Fastest Route (${optimizedStops.length} stops)'),
-                      ),
-                    )
-                  : Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: List.generate(batches.length, (idx) {
-                        final startNum = idx * 10 + 1;
-                        final endNum = startNum + batches[idx].length - 1;
-                        final batchOrigin = idx == 0
-                            ? startPoint
-                            : LatLng(batches[idx - 1].last.latitude!, batches[idx - 1].last.longitude!);
-                        return FilledButton.icon(
-                          onPressed: () => _launchGoogleMapsBatch(batches[idx], batchOrigin),
-                          icon: const Icon(Icons.navigation, size: 18),
-                          label: Text('Part ${idx + 1}: #$startNum–#$endNum'),
-                        );
-                      }),
-                    ),
-            ),
-          if (_selectedCustomer != null)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.5),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${_selectedCustomer!.name} • ${formatMilkQty(_selectedCustomer!.defaultLiters)} • ${_selectedCustomer!.address.isNotEmpty ? _selectedCustomer!.address : "No address"}',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+
+          // 2. Compact floating controls overlay at top
+          Positioned(
+            top: 8,
+            left: 10,
+            right: 10,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Material(
+                  elevation: 3,
+                  borderRadius: BorderRadius.circular(14),
+                  color: Theme.of(context).colorScheme.surface.withOpacity(0.94),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (eveningEnabled)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: ChoiceChip(
+                                    label: const Center(child: Text('Morning')),
+                                    visualDensity: VisualDensity.compact,
+                                    selected: _activeShift == 'morning',
+                                    onSelected: (_) {
+                                      setState(() {
+                                        _activeShift = 'morning';
+                                        _selectedCustomer = null;
+                                      });
+                                      _loadRoute();
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: ChoiceChip(
+                                    label: const Center(child: Text('Evening')),
+                                    visualDensity: VisualDensity.compact,
+                                    selected: _activeShift == 'evening',
+                                    onSelected: (_) {
+                                      setState(() {
+                                        _activeShift = 'evening';
+                                        _selectedCustomer = null;
+                                      });
+                                      _loadRoute();
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        Row(
+                          children: [
+                            ChoiceChip(
+                              label: const Text('Bike'),
+                              selected: _travelMode == 'two_wheeler',
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) => setState(() => _travelMode = 'two_wheeler'),
+                            ),
+                            const SizedBox(width: 4),
+                            ChoiceChip(
+                              label: const Text('Walk'),
+                              selected: _travelMode == 'walking',
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) => setState(() => _travelMode = 'walking'),
+                            ),
+                            const SizedBox(width: 4),
+                            FilterChip(
+                              label: const Text('Left'),
+                              selected: _onlyUndelivered,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (v) => setState(() => _onlyUndelivered = v),
+                            ),
+                            const Spacer(),
+                            if (optimizedStops.isNotEmpty)
+                              Text(
+                                '${totalKm.toStringAsFixed(1)} km • ~${estTotalMin}m',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.directions, size: 20),
-                    onPressed: () => _navigateToCustomer(_selectedCustomer!),
-                  ),
-                ],
-              ),
-            ),
-          Expanded(
-            child: displayList.isEmpty
-                ? const Center(child: Text('All deliveries complete or no active customers!'))
-                : ListView.builder(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: displayList.length,
-                    itemBuilder: (context, index) {
-                      final c = displayList[index];
-                      final isPinned = c.latitude != null && c.longitude != null;
-                      final stopNum = isPinned ? optimizedStops.indexOf(c) + 1 : null;
-                      return Card(
-                        child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: isPinned ? const Color(0xFF1B5E20) : Colors.grey.shade400,
-                            foregroundColor: Colors.white,
-                            child: Text(stopNum != null ? '$stopNum' : '?'),
-                          ),
-                          title: Text('${c.name} (${formatMilkQty(c.defaultLiters)})'),
-                          subtitle: Text(
-                            isPinned
-                                ? (c.address.isNotEmpty ? c.address : 'Pinned stop #$stopNum')
-                                : 'Unpinned — tap pin icon to drop pin on map',
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: 'Save Current GPS',
-                                icon: Icon(Icons.add_location_alt, color: isPinned ? Colors.green : Colors.grey),
-                                onPressed: () => _showPinOptionsSheet(c),
-                              ),
-                              IconButton(
-                                tooltip: 'Open stop in Google Maps',
-                                icon: const Icon(Icons.directions, color: Colors.blue),
-                                onPressed: () => _navigateToCustomer(c),
-                              ),
-                            ],
+                ),
+                if (_pinningCustomer != null)
+                  Container(
+                    margin: const EdgeInsets.only(top: 6),
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.green.shade700,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.touch_app, color: Colors.white, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Tap map to pin ${_pinningCustomer!.name}',
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
                           ),
                         ),
-                      );
-                    },
+                        TextButton(
+                          onPressed: () => setState(() => _pinningCustomer = null),
+                          child: const Text('Cancel', style: TextStyle(color: Colors.white)),
+                        ),
+                      ],
+                    ),
                   ),
+              ],
+            ),
+          ),
+
+          // 3. Draggable bottom sheet for Google Maps launch + stops list
+          DraggableScrollableSheet(
+            initialChildSize: 0.24,
+            minChildSize: 0.08,
+            maxChildSize: 0.78,
+            builder: (context, scrollController) {
+              return Material(
+                elevation: 10,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                color: Theme.of(context).colorScheme.surface,
+                child: ListView(
+                  controller: scrollController,
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade400,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    if (_selectedCustomer != null)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.55),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${_selectedCustomer!.name} • ${formatMilkQty(_selectedCustomer!.fixedQtyForShift(_activeShift))} • ${_selectedCustomer!.address.isNotEmpty ? _selectedCustomer!.address : "No address"}',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.directions, size: 20),
+                              onPressed: () => _navigateToCustomer(_selectedCustomer!),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (batches.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: batches.length == 1
+                            ? SizedBox(
+                                width: double.infinity,
+                                child: FilledButton.icon(
+                                  onPressed: () => _launchGoogleMapsBatch(batches[0], startPoint),
+                                  icon: const Icon(Icons.navigation),
+                                  label: Text('Start Fastest Route (${optimizedStops.length} stops)'),
+                                ),
+                              )
+                            : Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: List.generate(batches.length, (idx) {
+                                  final startNum = idx * 10 + 1;
+                                  final endNum = startNum + batches[idx].length - 1;
+                                  final batchOrigin = idx == 0
+                                      ? startPoint
+                                      : LatLng(batches[idx - 1].last.latitude!, batches[idx - 1].last.longitude!);
+                                  return FilledButton.icon(
+                                    onPressed: () => _launchGoogleMapsBatch(batches[idx], batchOrigin),
+                                    icon: const Icon(Icons.navigation, size: 18),
+                                    label: Text('Part ${idx + 1}: #$startNum–#$endNum'),
+                                  );
+                                }),
+                              ),
+                      ),
+                    if (displayList.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 20),
+                        child: Center(child: Text('All deliveries complete or no active customers!')),
+                      )
+                    else
+                      ...List.generate(displayList.length, (index) {
+                        final c = displayList[index];
+                        final isPinned = c.latitude != null && c.longitude != null;
+                        final stopNum = isPinned ? optimizedStops.indexOf(c) + 1 : null;
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 6),
+                          child: ListTile(
+                            leading: CircleAvatar(
+                              backgroundColor: isPinned ? const Color(0xFF1B5E20) : Colors.grey.shade400,
+                              foregroundColor: Colors.white,
+                              child: Text(stopNum != null ? '$stopNum' : '?'),
+                            ),
+                            title: Text('${c.name} (${formatMilkQty(c.fixedQtyForShift(_activeShift))})'),
+                            subtitle: Text(
+                              isPinned
+                                  ? (c.address.isNotEmpty ? c.address : 'Pinned stop #$stopNum')
+                                  : 'Unpinned — tap pin icon to drop pin on map',
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Pin Location',
+                                  icon: Icon(Icons.add_location_alt, color: isPinned ? Colors.green : Colors.grey),
+                                  onPressed: () => _showPinOptionsSheet(c),
+                                ),
+                                IconButton(
+                                  tooltip: 'Open stop in Google Maps',
+                                  icon: const Icon(Icons.directions, color: Colors.blue),
+                                  onPressed: () => _navigateToCustomer(c),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                  ],
+                ),
+              );
+            },
           ),
         ],
       ),
