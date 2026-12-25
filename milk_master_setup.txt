@@ -12,7 +12,7 @@ cat << 'EOF' > pubspec.yaml
 name: milk_master
 description: "Milk Master v2.0 - Full solo dairy OS - herd & yield tracking, fodder & expenses, cost/L analytics, smart delivery shifts, glass bottle ledger, shortest-path satellite routing, and direct WhatsApp UPI QR billing."
 publish_to: 'none'
-version: 2.0.2+7
+version: 2.0.3+8
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -2096,7 +2096,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
       int imported = 0;
       int skipped = 0;
-      final defaultRate = SettingsService.instance.defaultRate.value;
+      final defaultRate = await SettingsService.instance.getDefaultRate();
 
       for (int i = startRow; i < rows.length; i++) {
         final r = rows[i];
@@ -2662,7 +2662,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 18),
                 Center(
                   child: Text(
-                    'Milk Master v2.0.2 • Offline Solo Dairy OS',
+                    'Milk Master v2.0.3 • Offline Solo Dairy OS',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
@@ -4145,7 +4145,7 @@ EOF
 echo "=== Writing lib/features/farm/farm_tab.dart (NEW v2.0 Herd, Yield, Fodder & Expenses) ==="
 cat << 'EOF' > lib/features/farm/farm_tab.dart
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' hide TextDirection;
 import '../../core/db/database_helper.dart';
 import '../../core/models/dairy_models.dart';
 import '../settings/settings_screen.dart';
